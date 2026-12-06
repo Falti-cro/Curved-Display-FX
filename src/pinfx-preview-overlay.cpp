@@ -60,6 +60,56 @@ void writeCorners(obs_source_t *filter, const Corners &c)
     obs_data_release(s);
 }
 
+
+double cross(const Corner &a, const Corner &b, const Corner &c)
+{
+    return (b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x);
+}
+
+// A valid pin remains a convex quad with its original winding. The small
+// positive margin permits an almost-collapsed triangle, but never a flip.
+bool isValidQuad(const Corners &q)
+{
+    constexpr double minCross = 1.0e-5;
+    double signedArea = 0.0;
+    for (int i=0;i<4;++i) {
+        const Corner &a=q[i], &b=q[(i+1)%4], &c=q[(i+2)%4];
+        const double turn=cross(a,b,c);
+        if (!std::isfinite(turn) || turn <= minCross)
+            return false;
+        signedArea += a.x*b.y-b.x*a.y;
+    }
+    return std::isfinite(signedArea) && signedArea > minCross*4.0;
+}
+
+Corners constrainCornerMove(const Corners &from, const Corners &candidate,
+                            int movedCorner)
+{
+    if (isValidQuad(candidate))
+        return candidate;
+
+    // Find the furthest valid point along this drag segment. This keeps the
+    // motion continuous and stops precisely before the quad becomes concave,
+    // self-intersecting, degenerate, or changes orientation.
+    double low=0.0, high=1.0;
+    Corners best=from;
+    for (int iteration=0; iteration<28; ++iteration) {
+        const double t=(low+high)*0.5;
+        Corners test=from;
+        test[movedCorner].x=from[movedCorner].x+
+            (candidate[movedCorner].x-from[movedCorner].x)*t;
+        test[movedCorner].y=from[movedCorner].y+
+            (candidate[movedCorner].y-from[movedCorner].y)*t;
+        if (isValidQuad(test)) {
+            low=t;
+            best=test;
+        } else {
+            high=t;
+        }
+    }
+    return best;
+}
+
 struct Rect { double x, y, w, h; };
 
 struct Point { double x, y; };
@@ -144,6 +194,26 @@ void lineQuad(const Vec2 &a, const Vec2 &b, double thickness)
     const Vec2 p4{a.x - nx, a.y - ny};
     triangle(p1, p2, p3);
     triangle(p1, p3, p4);
+}
+
+
+void drawObsStyleLine(const Vec2 &a, const Vec2 &b, double thickness)
+{
+    const double dx=b.x-a.x;
+    const double dy=b.y-a.y;
+    const double length=std::hypot(dx,dy);
+    if (length < 0.001)
+        return;
+
+    // OBS DrawLine uses a filled quad. Rotate that quad for the arbitrary
+    // projective edges; this keeps the same crisp, screen-space line style.
+    const float angle=(float)std::atan2(dy,dx);
+    gs_matrix_push();
+    gs_matrix_translate3f((float)a.x,(float)a.y,0.0f);
+    gs_matrix_rotaa4f(0.0f,0.0f,1.0f,angle);
+    gs_matrix_translate3f(0.0f,(float)(-thickness*0.5),0.0f);
+    gs_draw_quadf(nullptr,0,(float)length,(float)thickness);
+    gs_matrix_pop();
 }
 
 void circle(const Vec2 &center, double radius)
@@ -435,11 +505,15 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         ? gs_effect_get_param_by_name(effect, "color") : nullptr;
     if (effect && colorParam) {
         struct vec4 color;
+        // Use the same quad-based line primitive as OBSBasicPreview::DrawLine.
+        // Coordinates are already in display pixels, so the resulting outline
+        // has the same stable screen-space thickness at every preview scale.
         vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
-        drawSolid(effect, colorParam, color, [&] {
-            for (int i = 0; i < 4; ++i)
-                lineQuad(points[i], points[(i + 1) % 4], 2.5);
-        });
+        gs_effect_set_vec4(colorParam, &color);
+        while (gs_effect_loop(effect, "Solid")) {
+            for (int i=0;i<4;++i)
+                drawObsStyleLine(points[i],points[(i+1)%4],2.0);
+        }
 
         vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
         drawSolid(effect, colorParam, color, [&] {
@@ -607,6 +681,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                                              std::clamp(moved.y,0.0,1.0)};
                 }
             }
+            // Reject folds and self-intersections. The clamp permits the
+            // corner to approach a triangular limit but never cross it.
+            corners = constrainCornerMove(readCorners(filter), corners,
+                                          draggingCorner);
             writeCorners(filter, corners);
             if (displayWidget)
                 displayWidget->update();
