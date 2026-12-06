@@ -184,8 +184,10 @@ void PinFXPreviewOverlay::updateOverlayGeometry()
     overlay->setGeometry(preview->rect());
     overlay->raise();
     for (auto &handle : handles) {
-        if (handle)
+        if (handle) {
+            static_cast<PinFXCornerHandle *>(handle.data())->updatePosition();
             handle->raise();
+        }
     }
 }
 
