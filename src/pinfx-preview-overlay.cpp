@@ -291,25 +291,40 @@ void triangle(const Vec2 &a, const Vec2 &b, const Vec2 &c)
 
 // Emit a constant-alpha strip on one side of a line. Each alpha band is
 // rendered in its own Solid pass, so no per-vertex color array is needed.
-void lineBand(const Vec2 &a, const Vec2 &b, double innerOffset,
-              double outerOffset, bool positiveSide)
+void coloredVertex(const Vec2 &p, uint32_t color)
 {
-    const double dx = b.x - a.x;
-    const double dy = b.y - a.y;
-    const double length = std::hypot(dx, dy);
-    if (length < 0.001)
-        return;
+    gs_color(color);
+    gs_vertex2f((float)p.x, (float)p.y);
+}
 
-    const double sign = positiveSide ? 1.0 : -1.0;
-    const double nx = -dy / length * sign;
-    const double ny =  dx / length * sign;
-    const Vec2 innerA{a.x + nx * innerOffset, a.y + ny * innerOffset};
-    const Vec2 innerB{b.x + nx * innerOffset, b.y + ny * innerOffset};
-    const Vec2 outerA{a.x + nx * outerOffset, a.y + ny * outerOffset};
-    const Vec2 outerB{b.x + nx * outerOffset, b.y + ny * outerOffset};
+// One-pixel solid stroke with a one-pixel alpha ramp on each side.
+// This is actual edge coverage; it does not add a dark outline.
+void lineAA(const Vec2 &a, const Vec2 &b, double width)
+{
+    const double dx=b.x-a.x, dy=b.y-a.y;
+    const double length=std::hypot(dx,dy);
+    if(length<0.001) return;
+    const double nx=-dy/length, ny=dx/length;
+    const double half=width*0.5;
+    const Vec2 al{a.x+nx*half,a.y+ny*half};
+    const Vec2 bl{b.x+nx*half,b.y+ny*half};
+    const Vec2 ar{a.x-nx*half,a.y-ny*half};
+    const Vec2 br{b.x-nx*half,b.y-ny*half};
+    const Vec2 alo{a.x+nx*(half+1.0),a.y+ny*(half+1.0)};
+    const Vec2 blo{b.x+nx*(half+1.0),b.y+ny*(half+1.0)};
+    const Vec2 aro{a.x-nx*(half+1.0),a.y-ny*(half+1.0)};
+    const Vec2 bro{b.x-nx*(half+1.0),b.y-ny*(half+1.0)};
 
-    triangle(innerA, innerB, outerB);
-    triangle(innerA, outerB, outerA);
+    // Solid center.
+    triangle(al,bl,br);
+    triangle(al,br,ar);
+
+    // Positive-side fringe: opaque at the stroke edge, transparent outside.
+    coloredVertex(al,0xFFFFFFFF); coloredVertex(bl,0xFFFFFFFF); coloredVertex(blo,0x00FFFFFF);
+    coloredVertex(al,0xFFFFFFFF); coloredVertex(blo,0x00FFFFFF); coloredVertex(alo,0x00FFFFFF);
+    // Negative-side fringe.
+    coloredVertex(ar,0xFFFFFFFF); coloredVertex(bro,0x00FFFFFF); coloredVertex(br,0xFFFFFFFF);
+    coloredVertex(ar,0xFFFFFFFF); coloredVertex(aro,0x00FFFFFF); coloredVertex(bro,0x00FFFFFF);
 }
 
 bool pointInQuad(const Vec2 &p, const Vec2 q[4])
@@ -794,29 +809,12 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     if (solid && colorParam) {
         struct vec4 color;
 
-        // Restore the yellow outline connecting the four corner handles.
-        // Reuse the existing lineBand coverage geometry: a dark 2 px
-        // outline, a 1 px yellow center, and soft outer coverage on both sides.
-        vec4_set(&color, 1.0f, 0.80f, 0.10f, 0.18f);
-        drawSolid(solid, colorParam, color, [&] {
-            for (int i = 0; i < 4; ++i) {
-                lineBand(points[i], points[(i + 1) % 4], 2.0, 3.0, true);
-                lineBand(points[i], points[(i + 1) % 4], 2.0, 3.0, false);
-            }
-        });
-        vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
-        drawSolid(solid, colorParam, color, [&] {
-            for (int i = 0; i < 4; ++i) {
-                lineBand(points[i], points[(i + 1) % 4], 0.0, 2.0, true);
-                lineBand(points[i], points[(i + 1) % 4], 0.0, 2.0, false);
-            }
-        });
+        // Plain yellow connecting lines with alpha-ramped edges.
+        // No black outline or secondary contour.
         vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
-            for (int i = 0; i < 4; ++i) {
-                lineBand(points[i], points[(i + 1) % 4], 0.0, 1.0, true);
-                lineBand(points[i], points[(i + 1) % 4], 0.0, 1.0, false);
-            }
+            for (int i = 0; i < 4; ++i)
+                lineAA(points[i], points[(i + 1) % 4], 1.5);
         });
 
         // Handles are deliberately drawn after the connecting lines.
