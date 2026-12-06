@@ -64,19 +64,18 @@ struct Rect { double x, y, w, h; };
 
 struct Point { double x, y; };
 
-bool solveHomography(const Corners &q, double h[8])
+bool solveHomographyFromPoints(const Point src[4], const Point dst[4], double h[8])
 {
-    const Point src[4] = {{0,0},{1,0},{1,1},{0,1}};
     double a[8][9]{};
-    for (int i = 0; i < 4; ++i) {
-        const double u=src[i].x, v=src[i].y, x=q[i].x, y=q[i].y;
+    for (int i=0;i<4;++i) {
+        const double u=src[i].x, v=src[i].y, x=dst[i].x, y=dst[i].y;
         const int r=i*2;
         a[r][0]=u; a[r][1]=v; a[r][2]=1; a[r][6]=-u*x; a[r][7]=-v*x; a[r][8]=x;
         a[r+1][3]=u; a[r+1][4]=v; a[r+1][5]=1; a[r+1][6]=-u*y; a[r+1][7]=-v*y; a[r+1][8]=y;
     }
-    for (int col=0; col<8; ++col) {
+    for (int col=0;col<8;++col) {
         int pivot=col;
-        for (int row=col+1; row<8; ++row)
+        for (int row=col+1;row<8;++row)
             if (std::abs(a[row][col])>std::abs(a[pivot][col])) pivot=row;
         if (std::abs(a[pivot][col])<1e-10) return false;
         if (pivot!=col) for (int j=col;j<9;++j) std::swap(a[pivot][j],a[col][j]);
@@ -91,6 +90,13 @@ bool solveHomography(const Corners &q, double h[8])
     return true;
 }
 
+bool solveHomography(const Corners &q, double h[8])
+{
+    const Point src[4]={{0,0},{1,0},{1,1},{0,1}};
+    Point dst[4];
+    for(int i=0;i<4;++i) dst[i]={q[i].x,q[i].y};
+    return solveHomographyFromPoints(src,dst,h);
+}
 Point mapPoint(const double h[8], double u, double v)
 {
     const double d=h[6]*u+h[7]*v+1.0;
@@ -574,10 +580,33 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         obs_data_release(settings);
         if (r.w > 0.0 && r.h > 0.0) {
             Corners corners = readCorners(filter);
-            corners[draggingCorner].x = std::clamp(
-                (mouse->position().x()*dpr-r.x)/r.w, 0.0, 1.0);
-            corners[draggingCorner].y = std::clamp(
-                (mouse->position().y()*dpr-r.y)/r.h, 0.0, 1.0);
+            const double targetX = std::clamp((mouse->position().x()*dpr-r.x)/r.w,0.0,1.0);
+            const double targetY = std::clamp((mouse->position().y()*dpr-r.y)/r.h,0.0,1.0);
+            const Point unit[4]={{0,0},{1,0},{1,1},{0,1}};
+            if (zoom >= 0.999999) {
+                corners[draggingCorner] = {targetX,targetY};
+            } else {
+                const double inset=(1.0-zoom)*0.5;
+                const Point inner[4]={
+                    {inset,inset},{1.0-inset,inset},
+                    {1.0-inset,1.0-inset},{inset,1.0-inset}
+                };
+                Point src[4],dst[4];
+                int n=0;
+                for(int i=0;i<4;++i) if(i!=draggingCorner) {
+                    src[n]=unit[i];
+                    dst[n]={corners[i].x,corners[i].y};
+                    ++n;
+                }
+                src[3]=inner[draggingCorner];
+                dst[3]={targetX,targetY};
+                double adjusted[8];
+                if(solveHomographyFromPoints(src,dst,adjusted)) {
+                    const Point moved=mapPoint(adjusted,unit[draggingCorner].x,unit[draggingCorner].y);
+                    corners[draggingCorner]={std::clamp(moved.x,0.0,1.0),
+                                             std::clamp(moved.y,0.0,1.0)};
+                }
+            }
             writeCorners(filter, corners);
             if (displayWidget)
                 displayWidget->update();
