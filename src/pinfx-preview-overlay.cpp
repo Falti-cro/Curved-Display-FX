@@ -793,9 +793,33 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         ? gs_effect_get_param_by_name(solid, "color") : nullptr;
     if (solid && colorParam) {
         struct vec4 color;
-        // 1 px opaque line core, plus three narrow constant-alpha
-        // coverage bands on each side. All passes use the uniform-color
-        // Solid technique: no gs_color calls or per-vertex color buffers.
+
+        // Restore the yellow outline connecting the four corner handles.
+        // Reuse the existing lineBand coverage geometry: a dark 2 px
+        // outline, a 1 px yellow center, and soft outer coverage on both sides.
+        vec4_set(&color, 1.0f, 0.80f, 0.10f, 0.18f);
+        drawSolid(solid, colorParam, color, [&] {
+            for (int i = 0; i < 4; ++i) {
+                lineBand(points[i], points[(i + 1) % 4], 2.0, 3.0, true);
+                lineBand(points[i], points[(i + 1) % 4], 2.0, 3.0, false);
+            }
+        });
+        vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
+        drawSolid(solid, colorParam, color, [&] {
+            for (int i = 0; i < 4; ++i) {
+                lineBand(points[i], points[(i + 1) % 4], 0.0, 2.0, true);
+                lineBand(points[i], points[(i + 1) % 4], 0.0, 2.0, false);
+            }
+        });
+        vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
+        drawSolid(solid, colorParam, color, [&] {
+            for (int i = 0; i < 4; ++i) {
+                lineBand(points[i], points[(i + 1) % 4], 0.0, 1.0, true);
+                lineBand(points[i], points[(i + 1) % 4], 0.0, 1.0, false);
+            }
+        });
+
+        // Handles are deliberately drawn after the connecting lines.
         vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
             for (const Vec2 &p : points)
