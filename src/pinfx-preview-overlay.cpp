@@ -1189,13 +1189,14 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     (visible[next].y-visible[draggingEdge].y)*r.h
                 };
                 const double edgeLength=std::hypot(edgeVector.x,edgeVector.y);
+                double axisX = 0.0;
+                double axisY = 0.0;
                 if (edgeLength>1.0e-8) {
                     const double tx=edgeVector.x/edgeLength;
                     const double ty=edgeVector.y/edgeLength;
-                    const bool alongEdge =
-                        shiftHeld;
-                    const double axisX=alongEdge ? tx : -ty;
-                    const double axisY=alongEdge ? ty : tx;
+                    const bool alongEdge = shiftHeld;
+                    axisX=alongEdge ? tx : -ty;
+                    axisY=alongEdge ? ty : tx;
 
                     // Keep the cursor aligned with the active movement axis:
                     // normal drag = perpendicular cursor, Shift drag = parallel cursor.
