@@ -500,9 +500,16 @@ void PinFXPreviewOverlay::tick()
     }
 
     const bool filterEnabled = targetSource && filterIsEnabled(targetSource);
-    targetSelected = selected && filterEnabled;
     filtersWindow = targetSource ? activeFiltersWindowMatches(targetSource) : nullptr;
     propertyWindowActive = !filtersWindow.isNull();
+
+    // Once the source has been selected and its initial geometry captured,
+    // keep the edit target latched for as long as its Filters dialog remains
+    // open. Clicking an empty area of the OBS preview normally deselects the
+    // scene item; that must not make the corner handles disappear while the
+    // user is editing this source's filter.
+    targetSelected = filterEnabled &&
+        (selected || (geometryInitialized && propertyWindowActive));
 
     updateVisibility();
 }
