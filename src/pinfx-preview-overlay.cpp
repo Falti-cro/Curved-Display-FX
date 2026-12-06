@@ -6,6 +6,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QRegion>
+#include <QPaintEvent>
 #include <QWidget>
 #include <algorithm>
 #include <array>
@@ -35,8 +36,8 @@ public:
     {
         setObjectName(QStringLiteral("PinFXDrawingOverlay"));
         setAttribute(Qt::WA_TranslucentBackground);
-        setAttribute(Qt::WA_NoSystemBackground);
         setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAutoFillBackground(false);
         pointsValue = {QPointF(0.01, 0.01), QPointF(0.99, 0.01),
                        QPointF(0.99, 0.99), QPointF(0.01, 0.99)};
     }
@@ -46,6 +47,9 @@ public:
         if (!points)
             return;
         QPainter painter(this);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(rect(), Qt::transparent);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(QPen(QColor(255, 235, 0, 250), 3.0));
         for (int i = 0; i < 4; ++i)
@@ -67,6 +71,7 @@ public:
     {
         setFixedSize(kHandleWidgetSize, kHandleWidgetSize);
         setAttribute(Qt::WA_TranslucentBackground);
+        setAutoFillBackground(false);
         setMouseTracking(true);
         setCursor(Qt::SizeAllCursor);
         setObjectName(QStringLiteral("PinFXCornerHandle%1").arg(index + 1));
@@ -86,6 +91,9 @@ public:
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(rect(), Qt::transparent);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(QPen(QColor(55, 45, 0), 2));
         painter.setBrush(QColor(255, 235, 0, 255));
@@ -99,7 +107,7 @@ public:
             return;
         }
         dragging = true;
-        dragOffset = event->position().toPoint() - rect().center();
+        dragOffset = QPoint();
         grabMouse();
         blog(LOG_INFO, "[3d-pinfx] Corner %d drag start at %s",
              index + 1, qPrintable(pointText((*points)[index])));
@@ -110,11 +118,12 @@ public:
     {
         if (!dragging || !points || !preview)
             return;
-        const QPoint local = mapTo(preview, event->position().toPoint() - dragOffset);
+        const QPoint local = preview->mapFromGlobal(event->globalPosition().toPoint());
         (*points)[index] = QPointF(
             std::clamp(double(local.x()) / std::max(1, preview->width()), 0.01, 0.99),
             std::clamp(double(local.y()) / std::max(1, preview->height()), 0.01, 0.99));
         updatePosition();
+        update();
         if (onChanged)
             onChanged();
         event->accept();
