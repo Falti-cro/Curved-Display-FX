@@ -33,29 +33,19 @@ if(NOT OBS_FRONTEND_API_LIBRARY)
  message(FATAL_ERROR "Could not locate obs-frontend-api.lib under ${OBS_SDK_ROOT}/build64")
 endif()
 set(OBS_WINDOWS_DEPS_DIR "${OBS_SDK_ROOT}/../obs-build-dependencies/windows-deps-2022-08-02-x64")
-# OBS 28's UI headers include libobs/util/threading.h, which requires the
-# pthreads-win32 compatibility header on MSVC. OBS itself gets this include
-# path through its dependency target; this standalone plugin must add it too.
-file(GLOB_RECURSE OBS_PTHREAD_HEADERS
- "${OBS_WINDOWS_DEPS_DIR}/include/pthread.h"
- "${OBS_WINDOWS_DEPS_DIR}/include/*/pthread.h"
- "${OBS_WINDOWS_DEPS_DIR}/*/pthread.h")
-if(NOT OBS_PTHREAD_HEADERS)
- message(FATAL_ERROR "Could not locate pthread.h in OBS Windows dependencies: ${OBS_WINDOWS_DEPS_DIR}")
+# OBS 28 vendors pthreads-win32 in its source tree. Its UI headers include
+# libobs/util/threading.h, so expose the same include directory to this plugin.
+set(OBS_PTHREAD_INCLUDE_DIR "${OBS_SDK_ROOT}/deps/w32-pthreads")
+if(NOT EXISTS "${OBS_PTHREAD_INCLUDE_DIR}/pthread.h")
+ message(FATAL_ERROR "OBS 28 pthreads-win32 header not found: ${OBS_PTHREAD_INCLUDE_DIR}/pthread.h")
 endif()
-set(OBS_PTHREAD_INCLUDE_DIRS "")
-foreach(OBS_PTHREAD_HEADER IN LISTS OBS_PTHREAD_HEADERS)
- get_filename_component(OBS_PTHREAD_INCLUDE_DIR "${OBS_PTHREAD_HEADER}" DIRECTORY)
- list(APPEND OBS_PTHREAD_INCLUDE_DIRS "${OBS_PTHREAD_INCLUDE_DIR}")
-endforeach()
-list(REMOVE_DUPLICATES OBS_PTHREAD_INCLUDE_DIRS)
 if(NOT EXISTS "${OBS_WINDOWS_DEPS_DIR}/lib/cmake/Qt6/Qt6Config.cmake")
  message(FATAL_ERROR "OBS 28 Qt package not found at ${OBS_WINDOWS_DEPS_DIR}")
 endif()
 list(PREPEND CMAKE_PREFIX_PATH "${OBS_WINDOWS_DEPS_DIR}")
 find_package(Qt6 6.3.1 EXACT REQUIRED COMPONENTS Widgets)
 add_library(obs-3d-pinfx MODULE src/plugin-main.cpp src/pinfx-preview-overlay.cpp src/pinfx-preview-overlay.hpp)
-target_include_directories(obs-3d-pinfx PRIVATE "${OBS_SDK_ROOT}/UI" "${OBS_SOURCE_INCLUDE_DIR}" "${OBS_GENERATED_INCLUDE_DIR}" "${OBS_FRONTEND_INCLUDE_DIR}" ${OBS_PTHREAD_INCLUDE_DIRS})
+target_include_directories(obs-3d-pinfx PRIVATE "${OBS_SDK_ROOT}/UI" "${OBS_SOURCE_INCLUDE_DIR}" "${OBS_GENERATED_INCLUDE_DIR}" "${OBS_FRONTEND_INCLUDE_DIR}" "${OBS_PTHREAD_INCLUDE_DIR}")
 target_link_libraries(obs-3d-pinfx PRIVATE "${OBS_LIBOBS_LIBRARY}" "${OBS_FRONTEND_API_LIBRARY}" Qt6::Widgets)
 target_compile_definitions(obs-3d-pinfx PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX PLUGIN_BUILD_VERSION="${PLUGIN_BUILD_VERSION}")
 set_target_properties(obs-3d-pinfx PROPERTIES PREFIX "" OUTPUT_NAME "obs-3d-pinfx" SUFFIX ".dll")
