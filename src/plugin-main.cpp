@@ -241,15 +241,68 @@ bool pinfx_clip_line(PinFXPoint a, PinFXPoint b, double width, double height,
     return true;
 }
 
+bool pinfx_intersect_canvas_line(double x0, double y0, double x1, double y1,
+                                     double width, double height,
+                                     PinFXPoint &outA, PinFXPoint &outB)
+{
+    const double dx = x1 - x0;
+    const double dy = y1 - y0;
+    if (!std::isfinite(dx) || !std::isfinite(dy) ||
+        std::hypot(dx, dy) < 1.0e-9)
+        return false;
+
+    PinFXPoint hits[4];
+    int count = 0;
+    auto add = [&](double x, double y) {
+        constexpr double eps = 1.0e-6;
+        if (x < -eps || x > width + eps || y < -eps || y > height + eps)
+            return;
+        x = std::clamp(x, 0.0, width);
+        y = std::clamp(y, 0.0, height);
+        for (int i = 0; i < count; ++i) {
+            if (std::hypot(hits[i].x - x, hits[i].y - y) < 1.0e-4)
+                return;
+        }
+        if (count < 4)
+            hits[count++] = {x, y};
+    };
+
+    if (std::abs(dx) > 1.0e-12) {
+        double t = (0.0 - x0) / dx; add(0.0, y0 + t * dy);
+        t = (width - x0) / dx; add(width, y0 + t * dy);
+    }
+    if (std::abs(dy) > 1.0e-12) {
+        double t = (0.0 - y0) / dy; add(x0 + t * dx, 0.0);
+        t = (height - y0) / dy; add(x0 + t * dx, height);
+    }
+    if (count < 2)
+        return false;
+
+    // In rare corner/tangent cases more than two candidates can survive;
+    // choose the pair with the greatest separation across the canvas.
+    double best = -1.0;
+    int ia = 0, ib = 1;
+    for (int i = 0; i < count; ++i) {
+        for (int j = i + 1; j < count; ++j) {
+            const double d = std::hypot(hits[j].x - hits[i].x,
+                                        hits[j].y - hits[i].y);
+            if (d > best) { best = d; ia = i; ib = j; }
+        }
+    }
+    outA = hits[ia];
+    outB = hits[ib];
+    return best > 1.0e-4;
+}
+
 void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t height)
 {
     double h[8];
     if (!solveHomography(c->corners, h))
         return;
 
-    // Project the four true source corners. Extend each resulting edge as a
-    // straight line in output space; do not extrapolate the homography beyond
-    // its vanishing line, which can send the endpoints to infinity.
+    // A projective transform maps each source edge to an exact straight line.
+    // Intersect that line with the output canvas instead of approximating it
+    // with an arbitrary +/-50,000-pixel segment.
     const Point q[4] = {
         mapPoint(h, 0.0, 0.0), mapPoint(h, 1.0, 0.0),
         mapPoint(h, 1.0, 1.0), mapPoint(h, 0.0, 1.0)
@@ -276,34 +329,23 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
                 !std::isfinite(p1.x) || !std::isfinite(p1.y))
                 continue;
 
-            const double x0 = p0.x * width;
-            const double y0 = p0.y * height;
-            const double dx = (p1.x - p0.x) * width;
-            const double dy = (p1.y - p0.y) * height;
+            PinFXPoint a{}, b{};
+            if (!pinfx_intersect_canvas_line(p0.x * width, p0.y * height,
+                                             p1.x * width, p1.y * height,
+                                             (double)width, (double)height, a, b))
+                continue;
+
+            const double dx = b.x - a.x;
+            const double dy = b.y - a.y;
             const double len = std::hypot(dx, dy);
-            if (!std::isfinite(len) || len < 0.001)
+            if (len < 0.001)
                 continue;
-
-            const double ux = dx / len;
-            const double uy = dy / len;
-            const double extent = 50000.0;
-            PinFXPoint a{x0 - ux * extent, y0 - uy * extent};
-            PinFXPoint b{x0 + dx + ux * extent, y0 + dy + uy * extent};
-            PinFXPoint ca{}, cb{};
-            if (!pinfx_clip_line(a, b, (double)width, (double)height, ca, cb))
-                continue;
-
-            const double lx = cb.x - ca.x;
-            const double ly = cb.y - ca.y;
-            const double lineLen = std::hypot(lx, ly);
-            if (lineLen < 0.001)
-                continue;
-            const double nx = -ly / lineLen * thickness * 0.5;
-            const double ny =  lx / lineLen * thickness * 0.5;
-            const PinFXPoint v0{ca.x + nx, ca.y + ny};
-            const PinFXPoint v1{cb.x + nx, cb.y + ny};
-            const PinFXPoint v2{cb.x - nx, cb.y - ny};
-            const PinFXPoint v3{ca.x - nx, ca.y - ny};
+            const double nx = -dy / len * thickness * 0.5;
+            const double ny =  dx / len * thickness * 0.5;
+            const PinFXPoint v0{a.x + nx, a.y + ny};
+            const PinFXPoint v1{b.x + nx, b.y + ny};
+            const PinFXPoint v2{b.x - nx, b.y - ny};
+            const PinFXPoint v3{a.x - nx, a.y - ny};
             gs_vertex2f((float)v0.x, (float)v0.y);
             gs_vertex2f((float)v1.x, (float)v1.y);
             gs_vertex2f((float)v2.x, (float)v2.y);
