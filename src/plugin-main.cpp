@@ -153,20 +153,37 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
         obs_source_skip_video_filter(c->filterSource);
     };
     if(!target||!w||!h){fail("input","filter target is null or has zero dimensions");return;}
-    if(!c->render){
-        c->render=gs_texrender_create(GS_RGBA,GS_ZS_NONE);
+    // Match Exeldro's proven 3D Effect render setup: preserve source color space,
+    // disable blending while capturing the source, then draw through OBS' base effect.
+    const enum gs_color_space preferredSpaces[] = {
+        GS_CS_SRGB, GS_CS_SRGB_16F, GS_CS_709_EXTENDED
+    };
+    const enum gs_color_space sourceSpace =
+        obs_source_get_color_space(target, OBS_COUNTOF(preferredSpaces), preferredSpaces);
+    const enum gs_color_format sourceFormat = gs_get_format_from_space(sourceSpace);
+    if(!c->render || gs_texrender_get_format(c->render)!=sourceFormat){
+        if(c->render) gs_texrender_destroy(c->render);
+        c->render=gs_texrender_create(sourceFormat,GS_ZS_NONE);
         if(!c->render){fail("texrender-create","gs_texrender_create returned null");return;}
-        blog(LOG_INFO,"[3D PinFX][GPU] created texrender=%p format=GS_RGBA",c->render);
+        blog(LOG_INFO,"[3D PinFX][GPU] created texrender=%p format=%d colorspace=%d",
+             c->render,(int)sourceFormat,(int)sourceSpace);
+    } else {
+        gs_texrender_reset(c->render);
     }
-    gs_texrender_reset(c->render);
-    if(!gs_texrender_begin(c->render,w,h)){fail("texrender-begin","gs_texrender_begin returned false");return;}
-    gs_viewport_push();gs_matrix_push();
-    gs_ortho(0.0f,(float)w,0.0f,(float)h,-100.0f,100.0f);
-    gs_set_viewport(0,0,(int)w,(int)h);
-    gs_blend_state_push();gs_reset_blend_state();
+    if(!gs_texrender_begin_with_color_space(c->render,w,h,sourceSpace)){
+        fail("texrender-begin","gs_texrender_begin_with_color_space returned false");return;
+    }
+    gs_viewport_push();gs_matrix_push();gs_blend_state_push();
+    gs_reset_blend_state();gs_enable_blending(false);gs_blend_function(GS_BLEND_ONE,GS_BLEND_ZERO);
     struct vec4 clearColor;vec4_zero(&clearColor);
     gs_clear(GS_CLEAR_COLOR,&clearColor,0.0f,0);
-    obs_source_video_render(target);
+    const uint32_t targetFlags=obs_source_get_output_flags(target);
+    const bool customDraw=(targetFlags&OBS_SOURCE_CUSTOM_DRAW)!=0;
+    const bool asyncSource=(targetFlags&OBS_SOURCE_ASYNC)!=0;
+    if(target==parent && !customDraw && !asyncSource)
+        obs_source_default_render(target);
+    else
+        obs_source_video_render(target);
     gs_blend_state_pop();gs_matrix_pop();gs_viewport_pop();
     gs_texrender_end(c->render);
     gs_texture_t*tex=gs_texrender_get_texture(c->render);
@@ -182,12 +199,41 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     gs_viewport_push();gs_projection_push();gs_matrix_push();
     gs_ortho(0.0f,(float)w,0.0f,(float)h,-100.0f,100.0f);
     gs_set_viewport(0,0,(int)w,(int)h);
-    gs_effect_set_texture(image,tex);
+    const enum gs_color_space currentSpace=gs_get_color_space();
+    float multiplier=1.0f;
+    const char *technique="Draw";
+    if(sourceSpace==GS_CS_SRGB || sourceSpace==GS_CS_SRGB_16F){
+        if(currentSpace==GS_CS_709_SCRGB){
+            technique="DrawMultiply";
+            multiplier=obs_get_video_sdr_white_level()/80.0f;
+        }
+    } else if(sourceSpace==GS_CS_709_EXTENDED){
+        if(currentSpace==GS_CS_SRGB || currentSpace==GS_CS_SRGB_16F)
+            technique="DrawTonemap";
+        else if(currentSpace==GS_CS_709_SCRGB){
+            technique="DrawMultiply";
+            multiplier=obs_get_video_sdr_white_level()/80.0f;
+        }
+    } else if(sourceSpace==GS_CS_709_SCRGB){
+        if(currentSpace==GS_CS_SRGB || currentSpace==GS_CS_SRGB_16F){
+            technique="DrawMultiplyTonemap";
+            multiplier=80.0f/obs_get_video_sdr_white_level();
+        } else if(currentSpace==GS_CS_709_EXTENDED){
+            technique="DrawMultiply";
+            multiplier=80.0f/obs_get_video_sdr_white_level();
+        }
+    }
+    gs_blend_state_push();
+    gs_blend_function_separate(GS_BLEND_ONE,GS_BLEND_INVSRCALPHA,GS_BLEND_ONE,GS_BLEND_INVSRCALPHA);
+    const bool previousSrgb=gs_framebuffer_srgb_enabled();
+    gs_enable_framebuffer_srgb(true);
+    gs_effect_set_texture_srgb(image,tex);
+    gs_effect_set_float(gs_effect_get_param_by_name(effect,"multiplier"),multiplier);
     const double zoom=std::clamp((double)c->zoom,0.1,4.0);
     constexpr int divisions=32;
     uint64_t passes=0;
-    while(gs_effect_loop(effect,"Draw")){
-        passes++;gs_render_start(true);
+    while(gs_effect_loop(effect,technique)){
+        passes++;gs_render_start(false);
         for(int y=0;y<divisions;y++)for(int x=0;x<divisions;x++){
             const double u0=(double)x/divisions,u1=(double)(x+1)/divisions;
             const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
@@ -205,6 +251,8 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
         gs_render_stop(GS_TRIS);
     }
     gs_matrix_pop();gs_projection_pop();gs_viewport_pop();
+    gs_enable_framebuffer_srgb(previousSrgb);
+    gs_blend_state_pop();
     if(trace||passes!=1)blog(passes==1?LOG_INFO:LOG_WARNING,
         "[3D PinFX][DRAW] frame=%llu effectPasses=%llu triangles=%d vertices=%d zoom=%.3f",
         (unsigned long long)frame,(unsigned long long)passes,divisions*divisions*2,divisions*divisions*6,c->zoom);
