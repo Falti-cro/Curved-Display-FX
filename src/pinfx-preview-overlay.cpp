@@ -108,9 +108,10 @@ void lineQuad(const Vec2 &a, const Vec2 &b, double thickness)
 void circle(const Vec2 &center, double radius)
 {
     constexpr int segments = 20;
+    constexpr double pi = 3.14159265358979323846;
     for (int i = 0; i < segments; ++i) {
-        const double a0 = (2.0 * M_PI * i) / segments;
-        const double a1 = (2.0 * M_PI * (i + 1)) / segments;
+        const double a0 = (2.0 * pi * i) / segments;
+        const double a1 = (2.0 * pi * (i + 1)) / segments;
         const Vec2 p0{center.x + std::cos(a0) * radius,
                       center.y + std::sin(a0) * radius};
         const Vec2 p1{center.x + std::cos(a1) * radius,
@@ -370,7 +371,7 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     gs_projection_push();
     gs_matrix_push();
     gs_set_viewport(0, 0, (int)cx, (int)cy);
-    gs_ortho(0.0f, (float)cx, (float)cy, 0.0f, -100.0f, 100.0f);
+    gs_ortho(0.0f, (float)cx, 0.0f, (float)cy, -100.0f, 100.0f);
 
     gs_blend_state_push();
     gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
@@ -422,6 +423,12 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 
     if (watched != displayWidget)
         return QObject::eventFilter(watched, event);
+
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        if (!editMode)
+            return QObject::eventFilter(watched, event);
+    }
 
     if (event->type() == QEvent::MouseButtonPress) {
         auto *mouse = static_cast<QMouseEvent *>(event);
