@@ -22,43 +22,12 @@
 #include <cstring>
 #include <mutex>
 
+extern void pinfx_invalidate_queued_overlay_updates();
+
 namespace {
 constexpr int kPollIntervalMs = 150;
 constexpr const char *kFilterId = "3d_pinfx_filter";
 constexpr const char *kFilterName = "3D PinFX";
-
-constexpr const char *kGuideSourceId = "3d_pinfx_helper_canvas";
-struct GuideCanvas { uint32_t width = 1, height = 1; };
-void *guideCanvasCreate(obs_data_t *settings, obs_source_t *)
-{
-    auto *canvas = new GuideCanvas;
-    canvas->width = (uint32_t)std::clamp<int64_t>(obs_data_get_int(settings, "width"), int64_t{1}, int64_t{32768});
-    canvas->height = (uint32_t)std::clamp<int64_t>(obs_data_get_int(settings, "height"), int64_t{1}, int64_t{32768});
-    return canvas;
-}
-void guideCanvasDestroy(void *data) { delete static_cast<GuideCanvas *>(data); }
-uint32_t guideCanvasWidth(void *data) { return static_cast<GuideCanvas *>(data)->width; }
-uint32_t guideCanvasHeight(void *data) { return static_cast<GuideCanvas *>(data)->height; }
-void guideCanvasRender(void *, gs_effect_t *) {}
-
-struct GuideItemSearch { obs_source_t *source; obs_sceneitem_t *item = nullptr; };
-bool findGuideItemCallback(obs_scene_t *, obs_sceneitem_t *item, void *param)
-{
-    auto *search = static_cast<GuideItemSearch *>(param);
-    if (obs_sceneitem_get_source(item) == search->source) {
-        search->item = item;
-        return false;
-    }
-    return true;
-}
-obs_sceneitem_t *findGuideItem(obs_scene_t *scene, obs_source_t *source)
-{
-    GuideItemSearch search{source, nullptr};
-    if (scene && source)
-        obs_scene_enum_items(scene, findGuideItemCallback, &search);
-    return search.item;
-}
-
 
 struct Corner { double x, y; };
 using Corners = std::array<Corner, 4>;
@@ -349,116 +318,6 @@ void drawSolid(gs_effect_t *effect, gs_eparam_t *colorParam,
 }
 }
 
-void PinFXPreviewOverlay::registerGuideSource()
-{
-    static obs_source_info info{};
-    info.id = kGuideSourceId;
-    info.type = OBS_SOURCE_TYPE_INPUT;
-    info.output_flags = OBS_SOURCE_VIDEO;
-    info.get_name = [](void *) { return "3D PinFX Helper Canvas"; };
-    info.create = guideCanvasCreate;
-    info.destroy = guideCanvasDestroy;
-    info.get_width = guideCanvasWidth;
-    info.get_height = guideCanvasHeight;
-    info.video_render = guideCanvasRender;
-    obs_register_source(&info);
-}
-
-void PinFXPreviewOverlay::removeGuideObject()
-{
-    if (guideSource && guideScene) {
-        if (obs_sceneitem_t *item = findGuideItem(guideScene, guideSource))
-            obs_sceneitem_remove(item);
-    }
-    if (guideScene) {
-        obs_scene_release(guideScene);
-        guideScene = nullptr;
-    }
-    if (guideSource) {
-        obs_source_release(guideSource);
-        guideSource = nullptr;
-    }
-}
-
-void PinFXPreviewOverlay::updateGuideObject(obs_source_t *target, obs_source_t *filter)
-{
-    obs_data_t *settings = filter ? obs_source_get_settings(filter) : nullptr;
-    const bool show = settings && obs_data_get_bool(settings, "show_guides");
-    if (settings)
-        obs_data_release(settings);
-    if (!show || !target || !filter) {
-        removeGuideObject();
-        return;
-    }
-
-    obs_source_t *sceneSource = obs_frontend_get_current_scene();
-    obs_scene_t *scene = sceneSource ? obs_scene_from_source(sceneSource) : nullptr;
-    obs_sceneitem_t *targetItem = findGuideItem(scene, target);
-    if (!scene || !targetItem) {
-        if (sceneSource) obs_source_release(sceneSource);
-        removeGuideObject();
-        return;
-    }
-
-    const uint32_t sourceW = std::max(1u, obs_source_get_base_width(target));
-    const uint32_t sourceH = std::max(1u, obs_source_get_base_height(target));
-    const uint32_t helperW = std::min(32768u, sourceW * 7u);
-    const uint32_t helperH = std::min(32768u, sourceH * 7u);
-
-    // Recreate if the active scene changed or the helper dimensions changed.
-    if (guideScene != scene || !guideSource ||
-        obs_source_get_width(guideSource) != helperW ||
-        obs_source_get_height(guideSource) != helperH) {
-        removeGuideObject();
-        obs_data_t *sourceSettings = obs_data_create();
-        obs_data_set_int(sourceSettings, "width", helperW);
-        obs_data_set_int(sourceSettings, "height", helperH);
-        guideSource = obs_source_create_private(kGuideSourceId,
-                                                 "3D PinFX Helper Canvas",
-                                                 sourceSettings);
-        obs_data_release(sourceSettings);
-        if (!guideSource) {
-            obs_source_release(sceneSource);
-            return;
-        }
-        guideScene = scene;
-        obs_scene_addref(guideScene);
-        obs_sceneitem_t *created = obs_scene_add(scene, guideSource);
-        if (!created) {
-            removeGuideObject();
-            obs_source_release(sceneSource);
-            return;
-        }
-    }
-
-    obs_sceneitem_t *helperItem = findGuideItem(scene, guideSource);
-    if (helperItem) {
-        matrix4 boxTransform;
-        obs_sceneitem_get_box_transform(targetItem, &boxTransform);
-        vec3 localCenter, sceneCenter;
-        vec3_set(&localCenter, 0.5f, 0.5f, 0.0f);
-        vec3_transform(&sceneCenter, &localCenter, &boxTransform);
-
-        obs_transform_info targetInfo{};
-        obs_sceneitem_get_info(targetItem, &targetInfo);
-        obs_transform_info helperInfo{};
-        helperInfo.pos.x = sceneCenter.x;
-        helperInfo.pos.y = sceneCenter.y;
-        helperInfo.rot = targetInfo.rot;
-        helperInfo.scale = targetInfo.scale;
-        helperInfo.alignment = OBS_ALIGN_CENTER;
-        helperInfo.bounds_type = OBS_BOUNDS_NONE;
-        obs_sceneitem_set_info(helperItem, &helperInfo);
-
-        // Scene order position zero is the topmost item. Place the helper
-        // immediately below the edited source, so its future guides show
-        // outside the source while the source itself covers the interior.
-        const int targetOrder = obs_sceneitem_get_order_position(targetItem);
-        obs_sceneitem_set_order_position(helperItem, targetOrder + 1);
-    }
-    obs_source_release(sceneSource);
-}
-
 PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
     : QObject(parent)
 {
@@ -469,6 +328,7 @@ PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
 PinFXPreviewOverlay::~PinFXPreviewOverlay()
 {
     scanTimer.stop();
+    obs_frontend_remove_event_callback(frontendEvent, this);
     detachDrawCallback();
 
 
@@ -479,17 +339,47 @@ PinFXPreviewOverlay::~PinFXPreviewOverlay()
 
     std::lock_guard<std::mutex> lock(stateMutex);
     if (filterSource)
-        obs_source_release(filterSource);
+        obs_weak_source_release(filterSource);
     if (targetSource)
-        obs_source_release(targetSource);
+        obs_weak_source_release(targetSource);
     filterSource = nullptr;
     targetSource = nullptr;
 }
 
 void PinFXPreviewOverlay::start()
 {
+    obs_frontend_add_event_callback(frontendEvent, this);
     tick();
     scanTimer.start();
+}
+
+void PinFXPreviewOverlay::frontendEvent(enum obs_frontend_event event, void *data)
+{
+    auto *self = static_cast<PinFXPreviewOverlay *>(data);
+    if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP || event == OBS_FRONTEND_EVENT_EXIT) {
+        pinfx_invalidate_queued_overlay_updates();
+        self->resetForSceneCollection();
+        if (event == OBS_FRONTEND_EVENT_EXIT)
+            self->scanTimer.stop();
+    }
+}
+
+void PinFXPreviewOverlay::resetForSceneCollection()
+{
+    detachDrawCallback();
+    if (displayWidget) displayWidget->removeEventFilter(this);
+    if (displayWindow) displayWindow->removeEventFilter(this);
+    displayWidget = nullptr;
+    displayWindow = nullptr;
+    filtersWindow = nullptr;
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (filterSource) obs_weak_source_release(filterSource);
+    if (targetSource) obs_weak_source_release(targetSource);
+    filterSource = nullptr;
+    targetSource = nullptr;
+    editMode = false;
+    draggingCorner = draggingEdge = -1;
+    draggingWhole = false;
 }
 
 void PinFXPreviewOverlay::setEditTarget(obs_source *source, bool enabled)
@@ -497,12 +387,12 @@ void PinFXPreviewOverlay::setEditTarget(obs_source *source, bool enabled)
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
-        if (targetSource != source) {
-            if (targetSource)
-                obs_source_release(targetSource);
-            targetSource = source ? obs_source_get_ref(source) : nullptr;
-            if (filterSource)
-                obs_source_release(filterSource);
+        const bool sameTarget = source && targetSource &&
+            obs_weak_source_references_source(targetSource, source);
+        if (!sameTarget) {
+            if (targetSource) obs_weak_source_release(targetSource);
+            targetSource = source ? obs_source_get_weak_source(source) : nullptr;
+            if (filterSource) obs_weak_source_release(filterSource);
             filterSource = nullptr;
             changed = true;
         }
@@ -519,7 +409,7 @@ void PinFXPreviewOverlay::clearEditTarget(obs_source *source)
     bool matches = false;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
-        matches = targetSource == source;
+        matches = targetSource && source && obs_weak_source_references_source(targetSource, source);
     }
     if (matches)
         setEditTarget(nullptr, false);
@@ -545,7 +435,7 @@ void PinFXPreviewOverlay::tick()
         std::lock_guard<std::mutex> lock(stateMutex);
         enabled = editMode;
         if (targetSource)
-            target = obs_source_get_ref(targetSource);
+            target = obs_weak_source_get_source(targetSource);
     }
 
     if (!enabled || !target) {
@@ -584,6 +474,7 @@ void PinFXPreviewOverlay::tick()
         }
     }
     if (!window) {
+        detachDrawCallback();
         obs_source_release(target);
         return;
     }
@@ -602,9 +493,8 @@ void PinFXPreviewOverlay::tick()
     {
         std::lock_guard<std::mutex> lock(stateMutex);
         if (filterSource != foundFilter) {
-            if (filterSource)
-                obs_source_release(filterSource);
-            filterSource = obs_source_get_ref(foundFilter);
+            if (filterSource) obs_weak_source_release(filterSource);
+            filterSource = obs_source_get_weak_source(foundFilter);
             filterChanged = true;
         }
     }
@@ -720,9 +610,9 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         std::lock_guard<std::mutex> lock(stateMutex);
         enabled = editMode;
         if (filterSource)
-            filter = obs_source_get_ref(filterSource);
+            filter = obs_weak_source_get_source(filterSource);
         if (targetSource)
-            source = obs_source_get_ref(targetSource);
+            source = obs_weak_source_get_source(targetSource);
     }
     if (!enabled || !filter || !source || !cx || !cy) {
         if (source)
@@ -848,9 +738,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         {
             std::lock_guard<std::mutex> lock(stateMutex);
             if (filterSource)
-                filter = obs_source_get_ref(filterSource);
+                filter = obs_weak_source_get_source(filterSource);
             if (targetSource)
-                source = obs_source_get_ref(targetSource);
+                source = obs_weak_source_get_source(targetSource);
         }
         if (!filter || !source) {
             if (filter)
@@ -967,9 +857,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         {
             std::lock_guard<std::mutex> lock(stateMutex);
             if (filterSource)
-                filter = obs_source_get_ref(filterSource);
+                filter = obs_weak_source_get_source(filterSource);
             if (targetSource)
-                source = obs_source_get_ref(targetSource);
+                source = obs_weak_source_get_source(targetSource);
         }
         if (!filter || !source) {
             if (filter)
@@ -1052,9 +942,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         {
             std::lock_guard<std::mutex> lock(stateMutex);
             if (filterSource)
-                filter = obs_source_get_ref(filterSource);
+                filter = obs_weak_source_get_source(filterSource);
             if (targetSource)
-                source = obs_source_get_ref(targetSource);
+                source = obs_weak_source_get_source(targetSource);
         }
         if (!filter || !source) {
             if (filter)
