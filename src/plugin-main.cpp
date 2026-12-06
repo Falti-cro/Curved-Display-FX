@@ -30,6 +30,7 @@ struct PinFXFilter {
 };
 PinFXPreviewOverlay *previewOverlay=nullptr;
 const char *pinfx_filter_name(void*){return "3D PinFX";}
+
 void queue_overlay_target(obs_source_t *parent,bool enabled,bool clear){
     obs_source_t *ref=parent?obs_source_get_ref(parent):nullptr;
     QCoreApplication *app=QCoreApplication::instance();
@@ -52,7 +53,8 @@ void *pinfx_filter_create(obs_data_t *s,obs_source_t *source){
 void pinfx_filter_destroy(void *data){
     auto*c=static_cast<PinFXFilter*>(data);
     if(c->render){obs_enter_graphics();gs_texrender_destroy(c->render);obs_leave_graphics();}
-    if(c->filterSource)obs_source_release(c->filterSource);delete c;
+    if(c->filterSource)obs_source_release(c->filterSource);
+    delete c;
 }
 void pinfx_filter_remove(void*,obs_source_t *parent){if(parent)queue_overlay_target(parent,false,true);}
 obs_properties_t *pinfx_filter_properties(void*){
@@ -71,12 +73,38 @@ void pinfx_filter_defaults(obs_data_t*s){
 void pinfx_filter_update(void*data,obs_data_t*s){
     auto*c=static_cast<PinFXFilter*>(data);c->editMode=obs_data_get_bool(s,"edit_mode");load_transform(c,s);
 }
-struct P2{float x,y;};
-P2 bilerp(const std::array<float,8>&q,float u,float v){
-    const float a=(1-u)*(1-v),b=u*(1-v),c=u*v,d=(1-u)*v;
-    return {q[0]*a+q[2]*b+q[4]*c+q[6]*d,q[1]*a+q[3]*b+q[5]*c+q[7]*d};
+
+struct Point { double x,y; };
+bool solveHomography(const std::array<float,8>&q,double h[8]){
+    const Point src[4]={{0,0},{1,0},{1,1},{0,1}};
+    double a[8][9]{};
+    for(int i=0;i<4;i++){
+        const double u=src[i].x,v=src[i].y,x=q[i*2],y=q[i*2+1];
+        const int r=i*2;
+        a[r][0]=u;a[r][1]=v;a[r][2]=1;a[r][6]=-u*x;a[r][7]=-v*x;a[r][8]=x;
+        a[r+1][3]=u;a[r+1][4]=v;a[r+1][5]=1;a[r+1][6]=-u*y;a[r+1][7]=-v*y;a[r+1][8]=y;
+    }
+    for(int col=0;col<8;col++){
+        int pivot=col;
+        for(int row=col+1;row<8;row++)if(std::abs(a[row][col])>std::abs(a[pivot][col]))pivot=row;
+        if(std::abs(a[pivot][col])<1e-10)return false;
+        if(pivot!=col)for(int j=col;j<9;j++)std::swap(a[pivot][j],a[col][j]);
+        const double div=a[col][col];for(int j=col;j<9;j++)a[col][j]/=div;
+        for(int row=0;row<8;row++)if(row!=col){const double f=a[row][col];for(int j=col;j<9;j++)a[row][j]-=f*a[col][j];}
+    }
+    for(int i=0;i<8;i++)h[i]=a[i][8];
+    return true;
 }
-void vertex(float x,float y,float u,float v){gs_texcoord(u,v,0);gs_vertex2f(x,y);}
+Point mapPoint(const double h[8],double u,double v){
+    const double d=h[6]*u+h[7]*v+1.0;
+    return {(h[0]*u+h[1]*v+h[2])/d,(h[3]*u+h[4]*v+h[5])/d};
+}
+void addVertex(double x,double y,double u,double v){
+    gs_color(0xFFFFFFFF);
+    gs_texcoord((float)u,(float)v,0);
+    gs_vertex2f((float)x,(float)y);
+}
+
 void pinfx_filter_video_render(void*data,gs_effect_t*){
     auto*c=static_cast<PinFXFilter*>(data);
     obs_source_t*parent=obs_filter_get_parent(c->filterSource);
@@ -88,35 +116,63 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     obs_source_t*target=obs_filter_get_target(c->filterSource);
     const uint32_t w=target?obs_source_get_base_width(target):0,h=target?obs_source_get_base_height(target):0;
     if(!target||!w||!h){obs_source_skip_video_filter(c->filterSource);return;}
+
     if(!c->render)c->render=gs_texrender_create(GS_RGBA,GS_ZS_NONE);
     gs_texrender_reset(c->render);
     if(!gs_texrender_begin(c->render,w,h)){obs_source_skip_video_filter(c->filterSource);return;}
-    gs_blend_state_push();gs_reset_blend_state();struct vec4 clearColor;vec4_zero(&clearColor);gs_clear(GS_CLEAR_COLOR,&clearColor,0.0f,0);
-    obs_source_video_render(target);
-    gs_blend_state_pop();gs_texrender_end(c->render);
-    gs_texture_t*tex=gs_texrender_get_texture(c->render);if(!tex)return;
 
-    const float zoom=std::clamp(c->zoom,0.1f,4.0f);
-    std::array<float,8> q=c->corners;
-    for(int i=0;i<4;i++){q[i*2]=0.5f+(q[i*2]-0.5f)*zoom;q[i*2+1]=0.5f+(q[i*2+1]-0.5f)*zoom;}
-    gs_viewport_push();gs_projection_push();gs_matrix_push();
+    gs_viewport_push();
+    gs_matrix_push();
     gs_ortho(0.0f,(float)w,0.0f,(float)h,-100.0f,100.0f);
     gs_set_viewport(0,0,(int)w,(int)h);
+    gs_blend_state_push();
+    gs_reset_blend_state();
+    struct vec4 clearColor;vec4_zero(&clearColor);
+    gs_clear(GS_CLEAR_COLOR,&clearColor,0.0f,0);
+    obs_source_video_render(target);
+    gs_blend_state_pop();
+    gs_matrix_pop();
+    gs_viewport_pop();
+    gs_texrender_end(c->render);
+
+    gs_texture_t*tex=gs_texrender_get_texture(c->render);
+    if(!tex){obs_source_skip_video_filter(c->filterSource);return;}
+
+    double homography[8];
+    if(!solveHomography(c->corners,homography)){obs_source_skip_video_filter(c->filterSource);return;}
+
+    gs_viewport_push();
+    gs_projection_push();
+    gs_matrix_push();
+    gs_ortho(0.0f,(float)w,0.0f,(float)h,-100.0f,100.0f);
+    gs_set_viewport(0,0,(int)w,(int)h);
+
     gs_effect_t*effect=obs_get_base_effect(OBS_EFFECT_DEFAULT);
     gs_eparam_t*image=gs_effect_get_param_by_name(effect,"image");
     gs_effect_set_texture(image,tex);
+    const double zoom=std::clamp((double)c->zoom,0.1,4.0);
+    constexpr int divisions=32;
     while(gs_effect_loop(effect,"Draw")){
-        constexpr int N=32;
         gs_render_start(true);
-        for(int y=0;y<N;y++)for(int x=0;x<N;x++){
-            float u0=(float)x/N,u1=(float)(x+1)/N,v0=(float)y/N,v1=(float)(y+1)/N;
-            P2 p00=bilerp(q,u0,v0),p10=bilerp(q,u1,v0),p11=bilerp(q,u1,v1),p01=bilerp(q,u0,v1);
-            vertex(p00.x*w,p00.y*h,u0,1-v0);vertex(p10.x*w,p10.y*h,u1,1-v0);vertex(p11.x*w,p11.y*h,u1,1-v1);
-            vertex(p00.x*w,p00.y*h,u0,1-v0);vertex(p11.x*w,p11.y*h,u1,1-v1);vertex(p01.x*w,p01.y*h,u0,1-v1);
+        for(int y=0;y<divisions;y++)for(int x=0;x<divisions;x++){
+            const double u0=(double)x/divisions,u1=(double)(x+1)/divisions;
+            const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
+            const Point p00=mapPoint(homography,u0,v0),p10=mapPoint(homography,u1,v0);
+            const Point p11=mapPoint(homography,u1,v1),p01=mapPoint(homography,u0,v1);
+            const auto tu=[zoom](double u){return 0.5+(u-0.5)/zoom;};
+            const auto tv=[zoom](double v){return 0.5+(v-0.5)/zoom;};
+            addVertex(p00.x*w,p00.y*h,tu(u0),1.0-tv(v0));
+            addVertex(p10.x*w,p10.y*h,tu(u1),1.0-tv(v0));
+            addVertex(p11.x*w,p11.y*h,tu(u1),1.0-tv(v1));
+            addVertex(p00.x*w,p00.y*h,tu(u0),1.0-tv(v0));
+            addVertex(p11.x*w,p11.y*h,tu(u1),1.0-tv(v1));
+            addVertex(p01.x*w,p01.y*h,tu(u0),1.0-tv(v1));
         }
         gs_render_stop(GS_TRIS);
     }
-    gs_matrix_pop();gs_projection_pop();gs_viewport_pop();
+    gs_matrix_pop();
+    gs_projection_pop();
+    gs_viewport_pop();
 }
 obs_source_info pinfx_filter_info={};
 }
