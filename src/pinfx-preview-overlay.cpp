@@ -2,9 +2,9 @@
 
 #include <obs-module.h>
 #include <obs.h>
+#include <obs-frontend-api.h>
 #include <qt-display.hpp>
 #include <window-basic-main.hpp>
-#include <window-basic-preview.hpp>
 #include <graphics/matrix4.h>
 #include <graphics/vec3.h>
 
@@ -399,8 +399,26 @@ void PinFXPreviewOverlay::tick()
     }
 
     const QString name = QString::fromUtf8(obs_source_get_name(target));
-    OBSBasicPreview *mainPreview = OBSBasicPreview::Get();
-    obs_display_t *mainHandle = mainPreview ? mainPreview->GetDisplay() : nullptr;
+    QWidget *mainWindow = nullptr;
+    QWidget *mainPreview = nullptr;
+    for (QWidget *top : QApplication::topLevelWidgets()) {
+        if (QString::fromLatin1(top->metaObject()->className()) == "OBSBasic") {
+            mainWindow = top;
+            for (QWidget *child : top->findChildren<QWidget *>()) {
+                if (QString::fromLatin1(child->metaObject()->className()) == "OBSBasicPreview") {
+                    mainPreview = child;
+                    break;
+                }
+            }
+            break;
+        }
+    }
+    mainPreviewWidget = mainPreview;
+    obs_display_t *mainHandle = nullptr;
+    if (mainPreview) {
+        auto *display = static_cast<OBSQTDisplay *>(mainPreview);
+        mainHandle = display->GetDisplay();
+    }
     obs_display_t *oldMainHandle = nullptr;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
@@ -584,18 +602,32 @@ void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t,uint32_t)
     obs_data_release(settings);
     if(!show) { obs_source_release(source); obs_source_release(filter); return; }
 
-    OBSBasic *main=OBSBasic::Get();
-    OBSScene scene=main?main->GetCurrentScene():OBSScene();
+    auto *main=mainPreviewWidget ? static_cast<OBSBasic *>(mainPreviewWidget->window()) : nullptr;
+    // The preview widget's top-level window is OBSBasic. GetDisplayRect is
+    // inline in OBS 28's UI header, so this does not link against OBS internals.
+    if (!main) {
+        for (QWidget *top : QApplication::topLevelWidgets()) {
+            if (QString::fromLatin1(top->metaObject()->className()) == "OBSBasic") {
+                main=static_cast<OBSBasic *>(top);
+                break;
+            }
+        }
+    }
+    obs_source_t *sceneSource=obs_frontend_get_current_scene();
+    obs_scene_t *scene=sceneSource ? obs_scene_from_source(sceneSource) : nullptr;
     obs_video_info ovi{};
     int previewX=0,previewY=0,previewW=0,previewH=0;
-    if(!scene||!obs_get_video_info(&ovi)||!ovi.base_width||!ovi.base_height) {
+    if(!main||!scene||!obs_get_video_info(&ovi)||!ovi.base_width||!ovi.base_height) {
+        if(sceneSource) obs_source_release(sceneSource);
         obs_source_release(source); obs_source_release(filter); return;
     }
     main->GetDisplayRect(previewX,previewY,previewW,previewH);
-    if(previewW<=0||previewH<=0) { obs_source_release(source); obs_source_release(filter); return; }
-
+    if(previewW<=0||previewH<=0) {
+        obs_source_release(sceneSource); obs_source_release(source); obs_source_release(filter); return;
+    }
     GuideFindData find{source,nullptr};
     obs_scene_enum_items(scene,findGuideItem,&find);
+    obs_source_release(sceneSource);
     if(!find.item||!obs_sceneitem_visible(find.item)) {
         obs_source_release(source); obs_source_release(filter); return;
     }
