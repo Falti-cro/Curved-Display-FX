@@ -52,6 +52,8 @@ public:
         setAttribute(Qt::WA_TranslucentBackground,true);
         setMouseTracking(true);
         setCursor(Qt::CrossCursor);
+        blog(LOG_INFO,"[3D PinFX][EDITOR] handle widget created filter='%s' source='%s' parentClass='%s'",
+             obs_source_get_name(filter_),obs_source_get_name(source_),parent?parent->metaObject()->className():"(null)");
     }
     ~PreviewHandles() override {
         if(filter_) obs_source_release(filter_);
@@ -81,17 +83,29 @@ protected:
         for(int i=0;i<4;i++){QPointF p(r.left()+corners_[i].x*r.width(),r.top()+corners_[i].y*r.height());
             const double dx=p.x()-e->position().x(),dy=p.y()-e->position().y(),d=dx*dx+dy*dy;
             if(d<best){best=d;hit=i;}}
-        dragging_=hit; if(hit>=0)e->accept();else e->ignore();
+        dragging_=hit;
+        if(hit>=0){
+            blog(LOG_INFO,"[3D PinFX][EDITOR] drag-start corner=%d at=(%.1f,%.1f) imageRect=(%.1f,%.1f %.1fx%.1f)",
+                 hit,e->position().x(),e->position().y(),r.x(),r.y(),r.width(),r.height());
+            e->accept();
+        }else e->ignore();
     }
     void mouseMoveEvent(QMouseEvent *e) override {
         if(dragging_<0)return;
         const QRectF r=imageRect();
         corners_[dragging_].x=std::clamp((e->position().x()-r.left())/r.width(),0.0,1.0);
         corners_[dragging_].y=std::clamp((e->position().y()-r.top())/r.height(),0.0,1.0);
-        writeCorners(filter_,corners_); update(); e->accept();
+        writeCorners(filter_,corners_); update();
+        blog(LOG_DEBUG,"[3D PinFX][EDITOR] drag corner=%d normalized=(%.5f,%.5f)",
+             dragging_,corners_[dragging_].x,corners_[dragging_].y);
+        e->accept();
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
-        if(e->button()==Qt::LeftButton && dragging_>=0){dragging_=-1;e->accept();return;} e->ignore();
+        if(e->button()==Qt::LeftButton && dragging_>=0){
+            blog(LOG_INFO,"[3D PinFX][EDITOR] drag-end corner=%d normalized=(%.5f,%.5f)",
+                 dragging_,corners_[dragging_].x,corners_[dragging_].y);
+            dragging_=-1;e->accept();return;
+        } e->ignore();
     }
 private:
     obs_source_t *filter_=nullptr,*source_=nullptr;
@@ -146,6 +160,13 @@ void PinFXPreviewOverlay::tick(){
     }
     previewDisplay=display;
     if(display){
+        static QWidget *lastDisplay=nullptr;
+        if(lastDisplay!=display){
+            lastDisplay=display;
+            blog(LOG_INFO,"[3D PinFX][EDITOR] OBSQTDisplay found class=%s size=%dx%d source=%s filter=%s",
+                 display->metaObject()->className(),display->width(),display->height(),
+                 obs_source_get_name(targetSource),obs_source_get_name(filterSource));
+        }
         if(!overlay){
             overlay=new PreviewHandles(filterSource,targetSource,display);
             overlay->setGeometry(display->rect());

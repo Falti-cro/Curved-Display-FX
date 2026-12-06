@@ -10,6 +10,7 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <cinttypes>
 #include "pinfx-preview-overlay.hpp"
 
 OBS_DECLARE_MODULE()
@@ -27,6 +28,8 @@ struct PinFXFilter {
     std::atomic_bool stateSent{false};
     std::array<float,8> corners{{0,0,1,0,1,1,0,1}};
     float zoom=1.0f;
+    std::atomic_uint64_t renderFrames{0};
+    std::atomic_uint64_t renderFailures{0};
 };
 PinFXPreviewOverlay *previewOverlay=nullptr;
 const char *pinfx_filter_name(void*){return "3D PinFX";}
@@ -48,11 +51,20 @@ void load_transform(PinFXFilter *c,obs_data_t *s){
     c->zoom=(float)obs_data_get_double(s,"zoom");
 }
 void *pinfx_filter_create(obs_data_t *s,obs_source_t *source){
-    auto*c=new PinFXFilter;c->filterSource=obs_source_get_ref(source);c->editMode=obs_data_get_bool(s,"edit_mode");load_transform(c,s);return c;
+    auto*c=new PinFXFilter;
+    c->filterSource=obs_source_get_ref(source);
+    c->editMode=obs_data_get_bool(s,"edit_mode");
+    load_transform(c,s);
+    blog(LOG_INFO,"[3D PinFX][LIFECYCLE] create filter='%s' id='%s' edit=%d zoom=%.3f",
+         obs_source_get_name(source),obs_source_get_id(source),(int)c->editMode.load(),c->zoom);
+    return c;
 }
 void pinfx_filter_destroy(void *data){
     auto*c=static_cast<PinFXFilter*>(data);
     if(c->render){obs_enter_graphics();gs_texrender_destroy(c->render);obs_leave_graphics();}
+    blog(LOG_INFO,"[3D PinFX][LIFECYCLE] destroy filter='%s' frames=%" PRIu64 " failures=%" PRIu64,
+         c->filterSource?obs_source_get_name(c->filterSource):"(null)",
+         c->renderFrames.load(),c->renderFailures.load());
     if(c->filterSource)obs_source_release(c->filterSource);
     delete c;
 }
@@ -71,7 +83,12 @@ void pinfx_filter_defaults(obs_data_t*s){
     obs_data_set_default_double(s,"corner_bl_x",0);obs_data_set_default_double(s,"corner_bl_y",1);
 }
 void pinfx_filter_update(void*data,obs_data_t*s){
-    auto*c=static_cast<PinFXFilter*>(data);c->editMode=obs_data_get_bool(s,"edit_mode");load_transform(c,s);
+    auto*c=static_cast<PinFXFilter*>(data);
+    c->editMode=obs_data_get_bool(s,"edit_mode");
+    load_transform(c,s);
+    blog(LOG_INFO,"[3D PinFX][SETTINGS] edit=%d zoom=%.3f TL=(%.4f,%.4f) TR=(%.4f,%.4f) BR=(%.4f,%.4f) BL=(%.4f,%.4f)",
+         (int)c->editMode.load(),c->zoom,c->corners[0],c->corners[1],c->corners[2],c->corners[3],
+         c->corners[4],c->corners[5],c->corners[6],c->corners[7]);
 }
 
 struct Point { double x,y; };
@@ -107,53 +124,70 @@ void addVertex(double x,double y,double u,double v){
 
 void pinfx_filter_video_render(void*data,gs_effect_t*){
     auto*c=static_cast<PinFXFilter*>(data);
+    const uint64_t frame=c->renderFrames.fetch_add(1)+1;
+    const bool trace=(frame<=5 || frame%120==0);
+    const char *filterName=obs_source_get_name(c->filterSource);
     obs_source_t*parent=obs_filter_get_parent(c->filterSource);
     const bool edit=c->editMode.load();
     if(parent){
-        obs_source_t*old=c->lastParent.exchange(parent);bool oldEdit=c->lastEditMode.exchange(edit);
-        bool sent=c->stateSent.exchange(true);if(!sent||old!=parent||oldEdit!=edit)queue_overlay_target(parent,edit,false);
+        obs_source_t*old=c->lastParent.exchange(parent);
+        bool oldEdit=c->lastEditMode.exchange(edit);
+        bool sent=c->stateSent.exchange(true);
+        if(!sent||old!=parent||oldEdit!=edit){
+            blog(LOG_INFO,"[3D PinFX][TARGET] filter='%s' parent='%s' edit=%d",
+                 filterName,obs_source_get_name(parent),(int)edit);
+            queue_overlay_target(parent,edit,false);
+        }
     }
     obs_source_t*target=obs_filter_get_target(c->filterSource);
-    const uint32_t w=target?obs_source_get_base_width(target):0,h=target?obs_source_get_base_height(target):0;
-    if(!target||!w||!h){obs_source_skip_video_filter(c->filterSource);return;}
-
-    if(!c->render)c->render=gs_texrender_create(GS_RGBA,GS_ZS_NONE);
+    const uint32_t w=target?obs_source_get_base_width(target):0;
+    const uint32_t h=target?obs_source_get_base_height(target):0;
+    if(trace) blog(LOG_INFO,"[3D PinFX][RENDER %llu] filter='%s' parent='%s' target='%s' targetSize=%ux%u edit=%d zoom=%.3f",
+        (unsigned long long)frame,filterName,parent?obs_source_get_name(parent):"(null)",
+        target?obs_source_get_name(target):"(null)",w,h,(int)edit,c->zoom);
+    auto fail=[&](const char *stage,const char *detail){
+        const uint64_t n=c->renderFailures.fetch_add(1)+1;
+        if(n<=20 || n%120==0)
+            blog(LOG_ERROR,"[3D PinFX][RENDER-FAIL] frame=%llu failure=%llu stage=%s detail=%s",
+                 (unsigned long long)frame,(unsigned long long)n,stage,detail);
+        obs_source_skip_video_filter(c->filterSource);
+    };
+    if(!target||!w||!h){fail("input","filter target is null or has zero dimensions");return;}
+    if(!c->render){
+        c->render=gs_texrender_create(GS_RGBA,GS_ZS_NONE);
+        if(!c->render){fail("texrender-create","gs_texrender_create returned null");return;}
+        blog(LOG_INFO,"[3D PinFX][GPU] created texrender=%p format=GS_RGBA",c->render);
+    }
     gs_texrender_reset(c->render);
-    if(!gs_texrender_begin(c->render,w,h)){obs_source_skip_video_filter(c->filterSource);return;}
-
-    gs_viewport_push();
-    gs_matrix_push();
+    if(!gs_texrender_begin(c->render,w,h)){fail("texrender-begin","gs_texrender_begin returned false");return;}
+    gs_viewport_push();gs_matrix_push();
     gs_ortho(0.0f,(float)w,0.0f,(float)h,-100.0f,100.0f);
     gs_set_viewport(0,0,(int)w,(int)h);
-    gs_blend_state_push();
-    gs_reset_blend_state();
+    gs_blend_state_push();gs_reset_blend_state();
     struct vec4 clearColor;vec4_zero(&clearColor);
     gs_clear(GS_CLEAR_COLOR,&clearColor,0.0f,0);
     obs_source_video_render(target);
-    gs_blend_state_pop();
-    gs_matrix_pop();
-    gs_viewport_pop();
+    gs_blend_state_pop();gs_matrix_pop();gs_viewport_pop();
     gs_texrender_end(c->render);
-
     gs_texture_t*tex=gs_texrender_get_texture(c->render);
-    if(!tex){obs_source_skip_video_filter(c->filterSource);return;}
-
+    if(!tex){fail("texrender-texture","gs_texrender_get_texture returned null");return;}
+    if(trace)blog(LOG_INFO,"[3D PinFX][GPU] source texture=%p size=%ux%u",tex,w,h);
     double homography[8];
-    if(!solveHomography(c->corners,homography)){obs_source_skip_video_filter(c->filterSource);return;}
-
-    gs_viewport_push();
-    gs_projection_push();
-    gs_matrix_push();
+    if(!solveHomography(c->corners,homography)){fail("homography","corner coordinates produce a singular matrix");return;}
+    gs_effect_t*effect=obs_get_base_effect(OBS_EFFECT_DEFAULT);
+    if(!effect){fail("effect","obs_get_base_effect returned null");return;}
+    gs_eparam_t*image=gs_effect_get_param_by_name(effect,"image");
+    if(!image){fail("effect-param","base effect has no parameter named image");return;}
+    if(trace)blog(LOG_INFO,"[3D PinFX][EFFECT] effect=%p imageParam=%p technique=Draw",effect,image);
+    gs_viewport_push();gs_projection_push();gs_matrix_push();
     gs_ortho(0.0f,(float)w,0.0f,(float)h,-100.0f,100.0f);
     gs_set_viewport(0,0,(int)w,(int)h);
-
-    gs_effect_t*effect=obs_get_base_effect(OBS_EFFECT_DEFAULT);
-    gs_eparam_t*image=gs_effect_get_param_by_name(effect,"image");
     gs_effect_set_texture(image,tex);
     const double zoom=std::clamp((double)c->zoom,0.1,4.0);
     constexpr int divisions=32;
+    uint64_t passes=0;
     while(gs_effect_loop(effect,"Draw")){
-        gs_render_start(true);
+        passes++;gs_render_start(true);
         for(int y=0;y<divisions;y++)for(int x=0;x<divisions;x++){
             const double u0=(double)x/divisions,u1=(double)(x+1)/divisions;
             const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
@@ -170,9 +204,11 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
         }
         gs_render_stop(GS_TRIS);
     }
-    gs_matrix_pop();
-    gs_projection_pop();
-    gs_viewport_pop();
+    gs_matrix_pop();gs_projection_pop();gs_viewport_pop();
+    if(trace||passes!=1)blog(passes==1?LOG_INFO:LOG_WARNING,
+        "[3D PinFX][DRAW] frame=%llu effectPasses=%llu triangles=%d vertices=%d zoom=%.3f",
+        (unsigned long long)frame,(unsigned long long)passes,divisions*divisions*2,divisions*divisions*6,c->zoom);
+    if(passes==0)fail("effect-loop","gs_effect_loop(Draw) produced zero passes");
 }
 obs_source_info pinfx_filter_info={};
 }
