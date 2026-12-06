@@ -37,30 +37,40 @@ struct PinFXFilter {
     std::atomic_uint64_t renderFailures{0};
 };
 PinFXPreviewOverlay *previewOverlay=nullptr;
+std::atomic_uint64_t overlayGeneration{0};
 const char *pinfx_filter_name(void*){return "3D PinFX";}
 
 void queue_overlay_target(obs_source_t *parent,bool clear){
-    obs_source_t *ref=parent?obs_source_get_ref(parent):nullptr;
+    obs_weak_source_t *weak=parent?obs_source_get_weak_source(parent):nullptr;
     QCoreApplication *app=QCoreApplication::instance();
-    if(!app){if(ref)obs_source_release(ref);return;}
-    const bool ok=QMetaObject::invokeMethod(app,[ref,clear]{
-        if(previewOverlay&&ref){if(clear)previewOverlay->clearEditTarget(ref);else previewOverlay->setEditTarget(ref,true);}
-        if(ref)obs_source_release(ref);
+    if(!app){if(weak)obs_weak_source_release(weak);return;}
+    const uint64_t generation=overlayGeneration.load();
+    const bool ok=QMetaObject::invokeMethod(app,[weak,clear,generation]{
+        obs_source_t *source=weak?obs_weak_source_get_source(weak):nullptr;
+        if(previewOverlay&&source&&generation==overlayGeneration.load()){
+            if(clear)previewOverlay->clearEditTarget(source);
+            else previewOverlay->setEditTarget(source,true);
+        }
+        if(source)obs_source_release(source);
+        if(weak)obs_weak_source_release(weak);
     },Qt::QueuedConnection);
-    if(!ok&&ref)obs_source_release(ref);
+    if(!ok&&weak)obs_weak_source_release(weak);
 }
 void queue_overlay_filter(obs_source_t *filter){
-    obs_source_t *ref=filter?obs_source_get_ref(filter):nullptr;
+    obs_weak_source_t *weak=filter?obs_source_get_weak_source(filter):nullptr;
     QCoreApplication *app=QCoreApplication::instance();
-    if(!app){if(ref)obs_source_release(ref);return;}
-    const bool ok=QMetaObject::invokeMethod(app,[ref]{
-        if(previewOverlay&&ref){
-            obs_source_t *parent=obs_filter_get_parent(ref);
+    if(!app){if(weak)obs_weak_source_release(weak);return;}
+    const uint64_t generation=overlayGeneration.load();
+    const bool ok=QMetaObject::invokeMethod(app,[weak,generation]{
+        obs_source_t *source=weak?obs_weak_source_get_source(weak):nullptr;
+        if(previewOverlay&&source&&generation==overlayGeneration.load()){
+            obs_source_t *parent=obs_filter_get_parent(source);
             if(parent)previewOverlay->setEditTarget(parent,true);
         }
-        if(ref)obs_source_release(ref);
+        if(source)obs_source_release(source);
+        if(weak)obs_weak_source_release(weak);
     },Qt::QueuedConnection);
-    if(!ok&&ref)obs_source_release(ref);
+    if(!ok&&weak)obs_weak_source_release(weak);
 }
 void load_transform(PinFXFilter *c,obs_data_t *s){
     const char *keys[4][2]={{"corner_tl_x","corner_tl_y"},{"corner_tr_x","corner_tr_y"},
@@ -72,7 +82,7 @@ void load_transform(PinFXFilter *c,obs_data_t *s){
 }
 void *pinfx_filter_create(obs_data_t *s,obs_source_t *source){
     auto*c=new PinFXFilter;
-    c->filterSource=obs_source_get_ref(source);
+    c->filterSource=source;
     c->editMode=true;
     load_transform(c,s);
     // Resolve the filter parent after OBS has completed filter insertion.
@@ -87,7 +97,6 @@ void pinfx_filter_destroy(void *data){
     blog(LOG_INFO,"[3D PinFX][LIFECYCLE] destroy filter='%s' frames=%" PRIu64 " failures=%" PRIu64,
          c->filterSource?obs_source_get_name(c->filterSource):"(null)",
          c->renderFrames.load(),c->renderFailures.load());
-    if(c->filterSource)obs_source_release(c->filterSource);
     delete c;
 }
 void pinfx_filter_remove(void*,obs_source_t *parent){if(parent)queue_overlay_target(parent,true);}
@@ -336,11 +345,8 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
                 !std::isfinite(p1.x) || !std::isfinite(p1.y))
                 continue;
 
-            PinFXPoint a{}, b{};
-            if (!pinfx_intersect_canvas_line(p0.x * width, p0.y * height,
-                                             p1.x * width, p1.y * height,
-                                             (double)width, (double)height, a, b))
-                continue;
+            PinFXPoint a{p0.x * width, p0.y * height};
+            PinFXPoint b{p1.x * width, p1.y * height};
 
             const double dx = b.x - a.x;
             const double dy = b.y - a.y;
@@ -642,13 +648,19 @@ void pinfx_filter_video_tick(void *data, float seconds)
 }
 obs_source_info pinfx_filter_info={};
 }
+
+void pinfx_invalidate_queued_overlay_updates()
+{
+    overlayGeneration.fetch_add(1);
+}
+
 MODULE_EXPORT const char *obs_module_description(void){return "3D PinFX - perspective corner pin for OBS Studio";}
 bool obs_module_load(void){
     pinfx_filter_info.id="3d_pinfx_filter";pinfx_filter_info.type=OBS_SOURCE_TYPE_FILTER;pinfx_filter_info.output_flags=OBS_SOURCE_VIDEO|OBS_SOURCE_SRGB;
     pinfx_filter_info.get_name=pinfx_filter_name;pinfx_filter_info.create=pinfx_filter_create;pinfx_filter_info.destroy=pinfx_filter_destroy;
     pinfx_filter_info.get_properties=pinfx_filter_properties;pinfx_filter_info.get_defaults=pinfx_filter_defaults;
     pinfx_filter_info.update=pinfx_filter_update;pinfx_filter_info.video_render=pinfx_filter_video_render;pinfx_filter_info.video_tick=pinfx_filter_video_tick;pinfx_filter_info.filter_remove=pinfx_filter_remove;
-    obs_register_source(&pinfx_filter_info);PinFXPreviewOverlay::registerGuideSource();blog(LOG_INFO,"[3d-pinfx] Filter registered (build %s)",PLUGIN_BUILD_VERSION);
+    obs_register_source(&pinfx_filter_info);blog(LOG_INFO,"[3d-pinfx] Filter registered (build %s)",PLUGIN_BUILD_VERSION);
     previewOverlay=new PinFXPreviewOverlay(QApplication::instance());previewOverlay->start();return true;
 }
 void obs_module_unload(void){delete previewOverlay;previewOverlay=nullptr;}
