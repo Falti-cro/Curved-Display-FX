@@ -8,6 +8,7 @@
 
 #include <QApplication>
 #include <QDialog>
+#include <QEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
@@ -166,8 +167,15 @@ bool targetIsSelected(obs_source_t *target,
         obs_scene_enum_items(scene, checkSelected, &check);
 
     if (!haveLast || check.selected != lastResult || changed) {
-        blog(LOG_INFO, "[3d-pinfx] SELECTION RESULT target='%s' selected=%s",
-             obs_source_get_name(target), check.selected ? "true" : "false");
+        QWidget *active = QApplication::activeWindow();
+        QWidget *focus = QApplication::focusWidget();
+        blog(LOG_INFO,
+             "[3d-pinfx] SELECTION TRANSITION target='%s' selected=%s activeWindow='%s' activeClass='%s' focus='%s' focusClass='%s'",
+             obs_source_get_name(target), check.selected ? "true" : "false",
+             active ? active->windowTitle().toUtf8().constData() : "(null)",
+             active ? active->metaObject()->className() : "(null)",
+             focus ? focus->objectName().toUtf8().constData() : "(null)",
+             focus ? focus->metaObject()->className() : "(null)");
     }
 
     lastScene = sceneSource;
@@ -271,6 +279,34 @@ public:
     }
 
 protected:
+    bool nativeEvent(const QByteArray &eventType, void *message,
+                     qintptr *result) override
+    {
+        MSG *msg = static_cast<MSG *>(message);
+        if (msg) {
+            switch (msg->message) {
+            case WM_MOUSEACTIVATE:
+            case WM_ACTIVATE:
+            case WM_ACTIVATEAPP:
+            case WM_NCACTIVATE:
+            case WM_SETFOCUS:
+            case WM_KILLFOCUS:
+            case WM_CAPTURECHANGED:
+            case WM_CANCELMODE:
+                blog(LOG_INFO,
+                     "[3d-pinfx] OVERLAY WINMSG id=0x%04X wParam=0x%llX lParam=0x%llX hwnd=%p eventType='%s'",
+                     unsigned(msg->message),
+                     static_cast<unsigned long long>(msg->wParam),
+                     static_cast<unsigned long long>(msg->lParam),
+                     msg->hwnd, eventType.constData());
+                break;
+            default:
+                break;
+            }
+        }
+        return QWidget::nativeEvent(eventType, message, result);
+    }
+
     void paintEvent(QPaintEvent *) override
     {
         if (!points_ || width() <= 0 || height() <= 0)
@@ -298,6 +334,14 @@ protected:
 
     void mousePressEvent(QMouseEvent *event) override
     {
+        blog(LOG_INFO,
+             "[3d-pinfx] OVERLAY MOUSE PRESS button=%d local=(%.1f,%.1f) global=(%.1f,%.1f) visible=%s activeWindow='%s'",
+             int(event->button()), event->position().x(), event->position().y(),
+             event->globalPosition().x(), event->globalPosition().y(),
+             isVisible() ? "true" : "false",
+             QApplication::activeWindow()
+                 ? QApplication::activeWindow()->windowTitle().toUtf8().constData()
+                 : "(null)");
         if (!points_ || event->button() != Qt::LeftButton) {
             event->ignore();
             return;
@@ -323,8 +367,18 @@ protected:
             dragging_ = nearest;
             grabMouse();
             event->accept();
+            blog(LOG_INFO,
+                 "[3d-pinfx] OVERLAY HANDLE HIT index=%d accepted=%s mouseGrabber='%s'",
+                 nearest, event->isAccepted() ? "true" : "false",
+                 QWidget::mouseGrabber()
+                     ? QWidget::mouseGrabber()->objectName().toUtf8().constData()
+                     : "(null)");
         } else {
             event->ignore();
+            blog(LOG_INFO,
+                 "[3d-pinfx] OVERLAY MISS accepted=%s local=(%.1f,%.1f)",
+                 event->isAccepted() ? "true" : "false",
+                 pos.x(), pos.y());
         }
     }
 
@@ -345,10 +399,20 @@ protected:
 
     void mouseReleaseEvent(QMouseEvent *event) override
     {
+        blog(LOG_INFO,
+             "[3d-pinfx] OVERLAY MOUSE RELEASE button=%d dragging=%d local=(%.1f,%.1f) global=(%.1f,%.1f)",
+             int(event->button()), dragging_, event->position().x(),
+             event->position().y(), event->globalPosition().x(),
+             event->globalPosition().y());
         if (dragging_ >= 0 && event->button() == Qt::LeftButton) {
             dragging_ = -1;
             releaseMouse();
             event->accept();
+            blog(LOG_INFO,
+                 "[3d-pinfx] OVERLAY MOUSE RELEASED grabber='%s'",
+                 QWidget::mouseGrabber()
+                     ? QWidget::mouseGrabber()->objectName().toUtf8().constData()
+                     : "(null)");
             return;
         }
         event->ignore();
@@ -372,6 +436,8 @@ PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
 PinFXPreviewOverlay::~PinFXPreviewOverlay()
 {
     scanTimer.stop();
+    if (qApp)
+        qApp->removeEventFilter(this);
     setEditTarget(nullptr, false);
     if (overlay)
         delete overlay.data();
@@ -381,6 +447,8 @@ PinFXPreviewOverlay::~PinFXPreviewOverlay()
 void PinFXPreviewOverlay::start()
 {
     blog(LOG_INFO, "[3d-pinfx] Starting preview/edit-mode monitor");
+    if (qApp)
+        qApp->installEventFilter(this);
     tick();
     scanTimer.start();
 }
@@ -561,7 +629,64 @@ void PinFXPreviewOverlay::updateVisibility()
 
 bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == preview &&
+    QWidget *widget = qobject_cast<QWidget *>(watched);
+    const QString className = widget
+        ? QString::fromLatin1(widget->metaObject()->className())
+        : QString();
+    const bool isPreview = widget && widget == preview;
+    const bool isOverlay = widget && widget == overlay;
+    const bool isFilters = widget &&
+        className == QStringLiteral("OBSBasicFilters");
+    const bool isMainWindow = widget && widget->isWindow() &&
+        className.contains(QStringLiteral("OBSBasic"));
+    const bool relevant = isPreview || isOverlay || isFilters || isMainWindow;
+
+    if (relevant) {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick: {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            QWidget *active = QApplication::activeWindow();
+            QWidget *focus = QApplication::focusWidget();
+            blog(LOG_INFO,
+                 "[3d-pinfx] QT MOUSE type=%d widget='%s' class='%s' button=%d local=(%.1f,%.1f) global=(%.1f,%.1f) accepted=%s active='%s' activeClass='%s' focus='%s' focusClass='%s'",
+                 int(event->type()),
+                 widget->objectName().toUtf8().constData(),
+                 className.toUtf8().constData(), int(mouse->button()),
+                 mouse->position().x(), mouse->position().y(),
+                 mouse->globalPosition().x(), mouse->globalPosition().y(),
+                 event->isAccepted() ? "true" : "false",
+                 active ? active->windowTitle().toUtf8().constData() : "(null)",
+                 active ? active->metaObject()->className() : "(null)",
+                 focus ? focus->objectName().toUtf8().constData() : "(null)",
+                 focus ? focus->metaObject()->className() : "(null)");
+            break;
+        }
+        case QEvent::WindowActivate:
+        case QEvent::WindowDeactivate:
+        case QEvent::FocusIn:
+        case QEvent::FocusOut:
+        case QEvent::Show:
+        case QEvent::Hide: {
+            QWidget *active = QApplication::activeWindow();
+            QWidget *focus = QApplication::focusWidget();
+            blog(LOG_INFO,
+                 "[3d-pinfx] QT STATE type=%d widget='%s' class='%s' visible=%s activeWindow='%s' focus='%s' focusClass='%s'",
+                 int(event->type()), widget->objectName().toUtf8().constData(),
+                 className.toUtf8().constData(),
+                 widget->isVisible() ? "true" : "false",
+                 active ? active->windowTitle().toUtf8().constData() : "(null)",
+                 focus ? focus->objectName().toUtf8().constData() : "(null)",
+                 focus ? focus->metaObject()->className() : "(null)");
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    if (isPreview &&
         (event->type() == QEvent::Resize || event->type() == QEvent::Show ||
          event->type() == QEvent::Move)) {
         updateOverlayGeometry();
