@@ -216,6 +216,7 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
         vec4_zero(&clearColor);
         gs_clear(GS_CLEAR_COLOR, &clearColor, 0.0f, 0);
 
+        const bool previousSrgb = gs_framebuffer_srgb_enabled();
         gs_blend_state_push();
         gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA,
                                    GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
@@ -264,10 +265,11 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
         gs_projection_pop();
         gs_viewport_pop();
         gs_texrender_end(c->antialiasRender);
+        gs_enable_framebuffer_srgb(previousSrgb);
 
         gs_texture_t *aaTexture = gs_texrender_get_texture(c->antialiasRender);
         if (aaTexture) {
-            const bool previousSrgb = gs_framebuffer_srgb_enabled();
+            const bool outputPreviousSrgb = gs_framebuffer_srgb_enabled();
             gs_enable_framebuffer_srgb(true);
             gs_effect_set_texture_srgb(gs_effect_get_param_by_name(effect, "image"), aaTexture);
             gs_effect_set_float(gs_effect_get_param_by_name(effect, "multiplier"), 1.0f);
@@ -277,7 +279,7 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
             while (gs_effect_loop(effect, "Draw"))
                 gs_draw_sprite(aaTexture, 0, w, h);
             gs_blend_state_pop();
-            gs_enable_framebuffer_srgb(previousSrgb);
+            gs_enable_framebuffer_srgb(outputPreviousSrgb);
         }
         return;
     }
