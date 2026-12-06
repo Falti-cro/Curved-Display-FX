@@ -237,7 +237,6 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     gs_enable_framebuffer_srgb(true);
     gs_effect_set_texture_srgb(image,tex);
     gs_effect_set_float(gs_effect_get_param_by_name(effect,"multiplier"),multiplier);
-    const double zoom=std::clamp((double)c->zoom,0.1,1.0);
     constexpr int divisions=32;
     uint64_t passes=0;
     while(gs_effect_loop(effect,technique)){
