@@ -309,7 +309,7 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 const Point p10 = mapPoint(homography, u1, v0);
                 const Point p11 = mapPoint(homography, u1, v1);
                 const Point p01 = mapPoint(homography, u0, v1);
-                const auto emit = [](double u, double v, const Point &p, uint32_t width, uint32_t height) {
+                const auto emitVertex = [](double u, double v, const Point &p, uint32_t width, uint32_t height) {
                     gs_color(0xFFFFFFFF); gs_texcoord((float)u, (float)v, 0);
                     gs_vertex2f((float)(p.x * width), (float)(p.y * height));
                 };
