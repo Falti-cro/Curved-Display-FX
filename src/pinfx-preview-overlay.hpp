@@ -27,10 +27,13 @@ private:
     void tick();
     void detachDrawCallback();
     static void drawPreview(void *data, uint32_t cx, uint32_t cy);
+    static void drawMainPreview(void *data, uint32_t cx, uint32_t cy);
     void drawHandles(uint32_t cx, uint32_t cy);
+    void drawPerspectiveGuides(uint32_t cx, uint32_t cy);
 
     QTimer scanTimer;
     QPointer<QWidget> filtersWindow;
+    QPointer<QWidget> mainPreviewWidget;
     QPointer<QWidget> displayWidget;
     QPointer<QWindow> displayWindow;
 
@@ -38,6 +41,7 @@ private:
     obs_source_t *targetSource = nullptr;
     obs_source_t *filterSource = nullptr;
     obs_display_t *displayHandle = nullptr;
+    obs_display_t *mainPreviewHandle = nullptr;
     bool editMode = false;
     int draggingCorner = -1;
     int draggingEdge = -1;

@@ -118,6 +118,7 @@ bool pinfx_toggle_mirror_horizontal(obs_properties_t *, obs_property_t *, void *
 obs_properties_t *pinfx_filter_properties(void *data){
     obs_properties_t*p=obs_properties_create();
     obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
+    obs_properties_add_bool(p,"show_guides","Show perspective guides in OBS preview");
     obs_properties_add_button2(p,"mirror_vertical","Flip Vertical",
                                pinfx_toggle_mirror_vertical,data);
     obs_properties_add_button2(p,"mirror_horizontal","Flip Horizontal",
@@ -126,6 +127,7 @@ obs_properties_t *pinfx_filter_properties(void *data){
 }
 void pinfx_filter_defaults(obs_data_t*s){
     obs_data_set_default_double(s,"zoom",1.0);
+    obs_data_set_default_bool(s,"show_guides",false);
     obs_data_set_default_bool(s,"mirror_vertical",false);
     obs_data_set_default_bool(s,"mirror_horizontal",false);
     obs_data_set_default_double(s,"corner_tl_x",0);obs_data_set_default_double(s,"corner_tl_y",0);
