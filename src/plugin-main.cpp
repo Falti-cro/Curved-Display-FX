@@ -173,10 +173,18 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     if(!gs_texrender_begin_with_color_space(c->render,w,h,sourceSpace)){
         fail("texrender-begin","gs_texrender_begin_with_color_space returned false");return;
     }
-    gs_viewport_push();gs_matrix_push();gs_blend_state_push();
+    gs_viewport_push();gs_projection_push();gs_matrix_push();gs_blend_state_push();
     gs_reset_blend_state();gs_enable_blending(false);gs_blend_function(GS_BLEND_ONE,GS_BLEND_ZERO);
+    gs_set_viewport(0,0,(int)w,(int)h);
+    gs_ortho(0.0f,(float)w,0.0f,(float)h,-100.0f,100.0f);
     struct vec4 clearColor;vec4_zero(&clearColor);
     gs_clear(GS_CLEAR_COLOR,&clearColor,0.0f,0);
+    const double zoom=std::clamp((double)c->zoom,0.1,1.0);
+    // Render into a full-size transparent texture, shrinking the source around
+    // the canvas center before applying the corner-pin homography.
+    gs_matrix_translate3f((float)w*0.5f,(float)h*0.5f,0.0f);
+    gs_matrix_scale3f((float)zoom,(float)zoom,1.0f);
+    gs_matrix_translate3f(-(float)w*0.5f,-(float)h*0.5f,0.0f);
     const uint32_t targetFlags=obs_source_get_output_flags(target);
     const bool customDraw=(targetFlags&OBS_SOURCE_CUSTOM_DRAW)!=0;
     const bool asyncSource=(targetFlags&OBS_SOURCE_ASYNC)!=0;
@@ -184,7 +192,7 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
         obs_source_default_render(target);
     else
         obs_source_video_render(target);
-    gs_blend_state_pop();gs_matrix_pop();gs_viewport_pop();
+    gs_blend_state_pop();gs_matrix_pop();gs_projection_pop();gs_viewport_pop();
     gs_texrender_end(c->render);
     gs_texture_t*tex=gs_texrender_get_texture(c->render);
     if(!tex){fail("texrender-texture","gs_texrender_get_texture returned null");return;}
@@ -239,12 +247,12 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
             const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
             const Point p00=mapPoint(homography,u0,v0),p10=mapPoint(homography,u1,v0);
             const Point p11=mapPoint(homography,u1,v1),p01=mapPoint(homography,u0,v1);
-            addVertex((0.5+(p00.x-0.5)*zoom)*w,(0.5+(p00.y-0.5)*zoom)*h,u0,1.0-v0);
-            addVertex((0.5+(p10.x-0.5)*zoom)*w,(0.5+(p10.y-0.5)*zoom)*h,u1,1.0-v0);
-            addVertex((0.5+(p11.x-0.5)*zoom)*w,(0.5+(p11.y-0.5)*zoom)*h,u1,1.0-v1);
-            addVertex((0.5+(p00.x-0.5)*zoom)*w,(0.5+(p00.y-0.5)*zoom)*h,u0,1.0-v0);
-            addVertex((0.5+(p11.x-0.5)*zoom)*w,(0.5+(p11.y-0.5)*zoom)*h,u1,1.0-v1);
-            addVertex((0.5+(p01.x-0.5)*zoom)*w,(0.5+(p01.y-0.5)*zoom)*h,u0,1.0-v1);
+            addVertex(p00.x*w,p00.y*h,u0,1.0-v0);
+            addVertex(p10.x*w,p10.y*h,u1,1.0-v0);
+            addVertex(p11.x*w,p11.y*h,u1,1.0-v1);
+            addVertex(p00.x*w,p00.y*h,u0,1.0-v0);
+            addVertex(p11.x*w,p11.y*h,u1,1.0-v1);
+            addVertex(p01.x*w,p01.y*h,u0,1.0-v1);
         }
         gs_render_stop(GS_TRIS);
     }
