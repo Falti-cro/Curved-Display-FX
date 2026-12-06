@@ -1,0 +1,87 @@
+name: Windows x64 build (OBS 28.1.2)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: 3d-pinfx-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      PLUGIN_BUILD_VERSION: 0.1.${{ github.run_number }}.${{ github.run_attempt }}
+
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v5
+
+      # Cache the complete OBS 28.1.2 source tree, including recursive submodules.
+      - name: Restore OBS source checkout cache
+        id: obs-source-cache
+        uses: actions/cache@v5
+        with:
+          path: obs-sdk
+          key: obs28-source-28.1.2-windows-2022-v1
+
+      - name: Checkout OBS Studio 28.1.2
+        if: steps.obs-source-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: obsproject/obs-studio
+          ref: 28.1.2
+          path: obs-sdk
+          submodules: recursive
+
+      # Cache the built OBS SDK and the Windows dependencies downloaded by its build.
+      - name: Restore OBS SDK and Windows dependency cache
+        id: obs-sdk-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            obs-sdk/build64
+            obs-build-dependencies
+          key: obs28-windows-2022-msvc-sdk-v1
+
+      - name: Build OBS 28 SDK
+        if: steps.obs-sdk-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        working-directory: obs-sdk
+        run: |
+          $PSNativeCommandArgumentPassing = "Legacy"
+          $env:CFLAGS = "/wd5286 /wd5287"
+          $env:CXXFLAGS = "/wd5286 /wd5287"
+          ./CI/build-windows.ps1 -BuildArch x64 -BuildConfiguration Release
+          cmake --install build64 --config Release
+
+      - name: Configure 3D PinFX
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $pwd "obs-sdk"
+          cmake -S . -B build-plugin -A x64 -DOBS_SDK_ROOT="$sdk" -DPLUGIN_BUILD_VERSION="${{ env.PLUGIN_BUILD_VERSION }}"
+
+      - name: Build 3D PinFX
+        run: cmake --build build-plugin --config Release
+
+      - name: Stage plugin package
+        shell: pwsh
+        run: |
+          $stage = Join-Path $pwd "stage"
+          cmake --install build-plugin --config Release --prefix $stage
+          $dll = Join-Path $stage "obs-plugins/64bit/obs-3d-pinfx.dll"
+          if (!(Test-Path $dll)) { throw "Plugin DLL not found: $dll" }
+          Get-ChildItem $stage -Recurse -File | ForEach-Object {
+            Write-Host ($_.FullName.Substring($stage.Length + 1))
+          }
+
+      - name: Upload plugin package
+        uses: actions/upload-artifact@v6
+        with:
+          name: OBS-3D-PinFX-OBS28.1.2-windows-x64-${{ env.PLUGIN_BUILD_VERSION }}
+          path: stage/**
+          if-no-files-found: error
