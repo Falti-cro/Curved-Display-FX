@@ -22,6 +22,7 @@ namespace {
 struct PinFXFilter {
     obs_source_t *filterSource=nullptr;
     gs_texrender_t *render=nullptr;
+    gs_texrender_t *antialiasRender=nullptr;
     std::atomic_bool editMode{false};
     std::atomic<obs_source_t*> lastParent{nullptr};
     std::atomic_bool lastEditMode{false};
@@ -63,7 +64,7 @@ void *pinfx_filter_create(obs_data_t *s,obs_source_t *source){
 }
 void pinfx_filter_destroy(void *data){
     auto*c=static_cast<PinFXFilter*>(data);
-    if(c->render){obs_enter_graphics();gs_texrender_destroy(c->render);obs_leave_graphics();}
+    if(c->render || c->antialiasRender){obs_enter_graphics();if(c->render)gs_texrender_destroy(c->render);if(c->antialiasRender)gs_texrender_destroy(c->antialiasRender);obs_leave_graphics();}
     blog(LOG_INFO,"[3D PinFX][LIFECYCLE] destroy filter='%s' frames=%" PRIu64 " failures=%" PRIu64,
          c->filterSource?obs_source_get_name(c->filterSource):"(null)",
          c->renderFrames.load(),c->renderFailures.load());
@@ -178,37 +179,124 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
     const char *technique =
         pinfx_get_tech_name_and_multiplier(currentSpace, c->space, &multiplier);
     gs_effect_t *effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
-    gs_texture_t *tex = gs_texrender_get_texture(c->render);
-    if (!tex)
+    gs_texture_t *sourceTex = gs_texrender_get_texture(c->render);
+    if (!sourceTex)
         return;
 
-    gs_blend_state_push();
-    gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA,
-                               GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
-    const bool previous = gs_framebuffer_srgb_enabled();
-    gs_enable_framebuffer_srgb(true);
-    gs_effect_set_texture_srgb(gs_effect_get_param_by_name(effect, "image"), tex);
-    gs_effect_set_float(gs_effect_get_param_by_name(effect, "multiplier"), multiplier);
+    // 2x supersampling: rasterize the warped mesh at twice the output
+    // resolution, then downsample once. This smooths the transformed
+    // silhouette as well as the internal mesh edges.
+    constexpr uint32_t aaScale = 2;
+    const uint32_t aaWidth = w * aaScale;
+    const uint32_t aaHeight = h * aaScale;
+    const enum gs_color_format aaFormat = gs_get_format_from_space(currentSpace);
+    if (!c->antialiasRender ||
+        gs_texrender_get_format(c->antialiasRender) != aaFormat) {
+        if (c->antialiasRender)
+            gs_texrender_destroy(c->antialiasRender);
+        c->antialiasRender = gs_texrender_create(aaFormat, GS_ZS_NONE);
+    } else {
+        gs_texrender_reset(c->antialiasRender);
+    }
 
-    // Warp the complete zoomed texture onto the four Corner Pin points.
-    // Zoom's transparent margins are part of the texture and follow the same
-    // projective transform, so the visible image edges remain correctly inset.
     double homography[8];
     const bool validHomography = solveHomography(c->corners, homography);
     constexpr int subdivisions = 32;
 
-    while (gs_effect_loop(effect, technique)) {
-        if (!validHomography) {
-            gs_draw_sprite(tex, 0, w, h);
-            continue;
+    if (c->antialiasRender &&
+        gs_texrender_begin_with_color_space(c->antialiasRender, aaWidth, aaHeight,
+                                             currentSpace)) {
+        gs_viewport_push();
+        gs_projection_push();
+        gs_matrix_push();
+        gs_set_viewport(0, 0, (int)aaWidth, (int)aaHeight);
+        gs_ortho(0.0f, (float)aaWidth, 0.0f, (float)aaHeight, -100.0f, 100.0f);
+
+        struct vec4 clearColor;
+        vec4_zero(&clearColor);
+        gs_clear(GS_CLEAR_COLOR, &clearColor, 0.0f, 0);
+
+        gs_blend_state_push();
+        gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA,
+                                   GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+        gs_enable_framebuffer_srgb(true);
+        gs_effect_set_texture_srgb(gs_effect_get_param_by_name(effect, "image"), sourceTex);
+        gs_effect_set_float(gs_effect_get_param_by_name(effect, "multiplier"), multiplier);
+
+        while (gs_effect_loop(effect, technique)) {
+            if (!validHomography) {
+                gs_draw_sprite(sourceTex, 0, aaWidth, aaHeight);
+                continue;
+            }
+
+            gs_render_start(true);
+            const auto emitVertex = [](double u, double v, const Point &p,
+                                       uint32_t width, uint32_t height) {
+                gs_color(0xFFFFFFFF);
+                gs_texcoord((float)u, (float)v, 0);
+                gs_vertex2f((float)(p.x * width), (float)(p.y * height));
+            };
+            for (int y = 0; y < subdivisions; ++y) {
+                const double v0 = (double)y / subdivisions;
+                const double v1 = (double)(y + 1) / subdivisions;
+                for (int x = 0; x < subdivisions; ++x) {
+                    const double u0 = (double)x / subdivisions;
+                    const double u1 = (double)(x + 1) / subdivisions;
+                    const Point p00 = mapPoint(homography, u0, v0);
+                    const Point p10 = mapPoint(homography, u1, v0);
+                    const Point p11 = mapPoint(homography, u1, v1);
+                    const Point p01 = mapPoint(homography, u0, v1);
+
+                    emitVertex(u0, v0, p00, aaWidth, aaHeight);
+                    emitVertex(u1, v0, p10, aaWidth, aaHeight);
+                    emitVertex(u1, v1, p11, aaWidth, aaHeight);
+
+                    emitVertex(u0, v0, p00, aaWidth, aaHeight);
+                    emitVertex(u1, v1, p11, aaWidth, aaHeight);
+                    emitVertex(u0, v1, p01, aaWidth, aaHeight);
+                }
+            }
+            gs_render_stop(GS_TRIS);
         }
 
+        gs_blend_state_pop();
+        gs_matrix_pop();
+        gs_projection_pop();
+        gs_viewport_pop();
+        gs_texrender_end(c->antialiasRender);
+
+        gs_texture_t *aaTexture = gs_texrender_get_texture(c->antialiasRender);
+        if (aaTexture) {
+            const bool previousSrgb = gs_framebuffer_srgb_enabled();
+            gs_enable_framebuffer_srgb(true);
+            gs_effect_set_texture_srgb(gs_effect_get_param_by_name(effect, "image"), aaTexture);
+            gs_effect_set_float(gs_effect_get_param_by_name(effect, "multiplier"), 1.0f);
+            gs_blend_state_push();
+            gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA,
+                                       GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+            while (gs_effect_loop(effect, "Draw"))
+                gs_draw_sprite(aaTexture, 0, w, h);
+            gs_blend_state_pop();
+            gs_enable_framebuffer_srgb(previousSrgb);
+        }
+        return;
+    }
+
+    // Allocation/size failure: preserve the un-antialiased render rather than
+    // dropping the transformed source.
+    const bool previousSrgb = gs_framebuffer_srgb_enabled();
+    gs_enable_framebuffer_srgb(true);
+    gs_effect_set_texture_srgb(gs_effect_get_param_by_name(effect, "image"), sourceTex);
+    gs_effect_set_float(gs_effect_get_param_by_name(effect, "multiplier"), multiplier);
+    gs_blend_state_push();
+    gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA,
+                               GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+    while (gs_effect_loop(effect, technique)) {
+        if (!validHomography) {
+            gs_draw_sprite(sourceTex, 0, w, h);
+            continue;
+        }
         gs_render_start(true);
-        const auto emitVertex = [](double u, double v, const Point &p, uint32_t width, uint32_t height) {
-            gs_color(0xFFFFFFFF);
-            gs_texcoord((float)u, (float)v, 0);
-            gs_vertex2f((float)(p.x * width), (float)(p.y * height));
-        };
         for (int y = 0; y < subdivisions; ++y) {
             const double v0 = (double)y / subdivisions;
             const double v1 = (double)(y + 1) / subdivisions;
@@ -219,19 +307,17 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 const Point p10 = mapPoint(homography, u1, v0);
                 const Point p11 = mapPoint(homography, u1, v1);
                 const Point p01 = mapPoint(homography, u0, v1);
-
-                emitVertex(u0, v0, p00, w, h);
-                emitVertex(u1, v0, p10, w, h);
-                emitVertex(u1, v1, p11, w, h);
-
-                emitVertex(u0, v0, p00, w, h);
-                emitVertex(u1, v1, p11, w, h);
-                emitVertex(u0, v1, p01, w, h);
+                const auto emit = [](double u, double v, const Point &p, uint32_t width, uint32_t height) {
+                    gs_color(0xFFFFFFFF); gs_texcoord((float)u, (float)v, 0);
+                    gs_vertex2f((float)(p.x * width), (float)(p.y * height));
+                };
+                emit(u0,v0,p00,w,h); emit(u1,v0,p10,w,h); emit(u1,v1,p11,w,h);
+                emit(u0,v0,p00,w,h); emit(u1,v1,p11,w,h); emit(u0,v1,p01,w,h);
             }
         }
         gs_render_stop(GS_TRIS);
     }
-    gs_enable_framebuffer_srgb(previous);
+    gs_enable_framebuffer_srgb(previousSrgb);
     gs_blend_state_pop();
 }
 
