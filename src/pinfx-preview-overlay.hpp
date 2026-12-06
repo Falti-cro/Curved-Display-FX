@@ -30,6 +30,7 @@ private:
     QTimer scanTimer;
     QPointer<QWidget> preview;
     QPointer<QWidget> overlay;
+    QPointer<QWidget> filtersWindow;
     obs_source *targetSource = nullptr;
     bool editMode = false;
     bool targetSelected = false;

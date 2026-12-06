@@ -13,12 +13,17 @@
 #include <QPaintEvent>
 #include <QWidget>
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
 #include <algorithm>
 #include <array>
 #include <cstring>
 
 namespace {
 constexpr int kPollIntervalMs = 100;
+constexpr int kPreviewEdgeSize = 13;
 constexpr double kLineWidth = 1.5;
 constexpr int kHandleRadius = 8;
 constexpr const char *kFilterId = "3d_pinfx_filter";
@@ -32,12 +37,23 @@ QRect canvasRectFor(QWidget *preview)
     if (!obs_get_video_info(&vi) || !vi.base_width || !vi.base_height)
         return preview->rect();
 
-    const double scale = std::min(double(preview->width()) / vi.base_width,
-                                  double(preview->height()) / vi.base_height);
-    const int width = qRound(vi.base_width * scale);
-    const int height = qRound(vi.base_height * scale);
-    return QRect((preview->width() - width) / 2,
-                 (preview->height() - height) / 2, width, height);
+    // OBSBasic::ResizePreview() reserves PREVIEW_EDGE_SIZE (13 px) on
+    // every side before calculating the fitted preview viewport.
+    // OBS stores previewX/Y and previewScale in physical pixels.
+    const double dpr = preview->devicePixelRatioF();
+    const int pixelWidth = qRound(preview->width() * dpr);
+    const int pixelHeight = qRound(preview->height() * dpr);
+    const int availableWidth = std::max(1, pixelWidth - 2 * kPreviewEdgeSize);
+    const int availableHeight = std::max(1, pixelHeight - 2 * kPreviewEdgeSize);
+    const double scale = std::min(double(availableWidth) / vi.base_width,
+                                  double(availableHeight) / vi.base_height);
+    const int width = qRound(vi.base_width * scale / dpr);
+    const int height = qRound(vi.base_height * scale / dpr);
+    const int x = qRound((kPreviewEdgeSize +
+                          (availableWidth - vi.base_width * scale) / 2.0) / dpr);
+    const int y = qRound((kPreviewEdgeSize +
+                          (availableHeight - vi.base_height * scale) / 2.0) / dpr);
+    return QRect(x, y, width, height);
 }
 
 QPoint pointInCanvas(const QPointF &point, const QRect &rect)
@@ -58,45 +74,29 @@ bool transformSceneItem(obs_sceneitem_t *item, std::array<QPointF, 4> &corners)
     if (!item)
         return false;
 
-    obs_source_t *source = obs_sceneitem_get_source(item);
-    if (!source)
-        return false;
-
-    const uint32_t sourceWidth = obs_source_get_width(source);
-    const uint32_t sourceHeight = obs_source_get_height(source);
-    if (!sourceWidth || !sourceHeight)
-        return false;
-
-    obs_sceneitem_crop crop{};
-    obs_sceneitem_get_crop(item, &crop);
-
-    const uint32_t cropWidth = uint32_t(crop.left + crop.right);
-    const uint32_t cropHeight = uint32_t(crop.top + crop.bottom);
-    const float drawWidth = float(cropWidth > sourceWidth ? 2 : sourceWidth - cropWidth);
-    const float drawHeight = float(cropHeight > sourceHeight ? 2 : sourceHeight - cropHeight);
-
-    matrix4 transform{};
-    obs_sceneitem_get_draw_transform(item, &transform);
-
-    const std::array<vec4, 4> local = {{
-        {0.0f, 0.0f, 0.0f, 1.0f},
-        {drawWidth, 0.0f, 0.0f, 1.0f},
-        {drawWidth, drawHeight, 0.0f, 1.0f},
-        {0.0f, drawHeight, 0.0f, 1.0f}
-    }};
-
     obs_video_info vi{};
     if (!obs_get_video_info(&vi) || !vi.base_width || !vi.base_height)
         return false;
 
-    for (size_t i = 0; i < local.size(); ++i) {
-        vec4 transformed{};
-        vec4_transform(&transformed, &local[i], &transform);
-        if (transformed.w == 0.0f)
-            return false;
+    // OBS draws the red selection outline from box_transform, using the
+    // normalized unit square. Use that exact transform so PinFX handles
+    // coincide with OBS's four red selection corners, including bounds,
+    // alignment and rotation.
+    matrix4 transform{};
+    obs_sceneitem_get_box_transform(item, &transform);
 
-        const double x = double(transformed.x / transformed.w) / vi.base_width;
-        const double y = double(transformed.y / transformed.w) / vi.base_height;
+    const std::array<vec3, 4> local = {{
+        {{0.0f, 0.0f, 0.0f}},
+        {{1.0f, 0.0f, 0.0f}},
+        {{1.0f, 1.0f, 0.0f}},
+        {{0.0f, 1.0f, 0.0f}}
+    }};
+
+    for (size_t i = 0; i < local.size(); ++i) {
+        vec3 transformed{};
+        vec3_transform(&transformed, &local[i], &transform);
+        const double x = double(transformed.x) / vi.base_width;
+        const double y = double(transformed.y) / vi.base_height;
         corners[i] = QPointF(std::clamp(x, 0.0, 1.0),
                              std::clamp(y, 0.0, 1.0));
     }
@@ -216,11 +216,11 @@ bool activeFiltersWindowMatches(obs_source_t *source)
 
     QWidget *active = QApplication::activeWindow();
     if (!active)
-        return false;
+        return nullptr;
 
     const QString className = QString::fromLatin1(active->metaObject()->className());
     if (className != QStringLiteral("OBSBasicFilters") || !active->isVisible())
-        return false;
+        return nullptr;
 
     const QString sourceName = QString::fromUtf8(obs_source_get_name(source));
     const bool matches = active->windowTitle().contains(sourceName, Qt::CaseSensitive);
@@ -236,7 +236,7 @@ bool activeFiltersWindowMatches(obs_source_t *source)
         lastWindow = active;
         lastMatches = matches;
     }
-    return active->isActiveWindow() && matches;
+    return active->isActiveWindow() && matches ? active : nullptr;
 }
 
 class DrawingOverlay final : public QWidget {
@@ -425,7 +425,8 @@ void PinFXPreviewOverlay::tick()
 
     const bool filterEnabled = targetSource && filterIsEnabled(targetSource);
     targetSelected = selected && filterEnabled;
-    propertyWindowActive = targetSource && activeFiltersWindowMatches(targetSource);
+    filtersWindow = targetSource ? activeFiltersWindowMatches(targetSource) : nullptr;
+    propertyWindowActive = !filtersWindow.isNull();
 
     updateVisibility();
 }
@@ -471,7 +472,9 @@ void PinFXPreviewOverlay::createOverlay()
         return;
     }
 
-    overlay = new DrawingOverlay(preview, &points, [this] {
+    // Parent the tool window to the OBS main window, not the preview child.
+    // It can then be stacked immediately below the active Filters dialog.
+    overlay = new DrawingOverlay(preview->window(), &points, [this] {
         if (overlay)
             overlay->update();
     });
@@ -517,9 +520,23 @@ void PinFXPreviewOverlay::updateVisibility()
     }
 
     if (overlay) {
-        overlay->setVisible(show);
-        if (show)
-            overlay->raise();
+        if (!show) {
+            overlay->hide();
+        } else {
+            if (!overlay->isVisible())
+                overlay->show();
+
+            // Keep the transparent overlay directly behind the active
+            // OBS Filters dialog, never above it. HWND insertion order is
+            // relative to the dialog and does not activate either window.
+            if (filtersWindow && filtersWindow->isVisible()) {
+                const HWND overlayHwnd = reinterpret_cast<HWND>(overlay->winId());
+                const HWND filtersHwnd = reinterpret_cast<HWND>(filtersWindow->winId());
+                SetWindowPos(overlayHwnd, filtersHwnd, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                             SWP_NOOWNERZORDER);
+            }
+        }
     }
 }
 
