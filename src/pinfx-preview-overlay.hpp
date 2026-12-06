@@ -21,6 +21,6 @@ private:
 
     QTimer scanTimer;
     QPointer<QWidget> preview;
-    QPointer<PinFXOverlayWidget> overlay;
+    QPointer<QWidget> overlay;
     unsigned scanCount = 0;
 };

@@ -15,7 +15,7 @@ constexpr int kScanIntervalMs = 500;
 
 QString pointText(const QPointF &p)
 {
-    return QStringLiteral("(%.3f, %.3f)").arg(p.x(), 0, 'f', 3).arg(p.y(), 0, 'f', 3);
+    return QStringLiteral("(%1, %2)").arg(p.x(), 0, 'f', 3).arg(p.y(), 0, 'f', 3);
 }
 }
 
