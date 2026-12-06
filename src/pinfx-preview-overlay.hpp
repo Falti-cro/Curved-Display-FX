@@ -11,19 +11,16 @@ class PinFXPreviewOverlay final : public QObject {
 public:
     explicit PinFXPreviewOverlay(QObject *parent = nullptr);
     ~PinFXPreviewOverlay() override;
-
     void start();
     void setEditTarget(obs_source *source, bool enabled);
     void clearEditTarget(obs_source *source);
-
 private:
     void tick();
-    void installEditor();
-
     QTimer scanTimer;
     QPointer<QWidget> filtersWindow;
-    QPointer<QWidget> propertiesContainer;
-    QPointer<QWidget> editor;
+    QPointer<QWidget> previewDisplay;
+    QPointer<QWidget> overlay;
     obs_source *targetSource = nullptr;
+    obs_source *filterSource = nullptr;
     bool editMode = false;
 };

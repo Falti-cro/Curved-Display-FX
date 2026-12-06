@@ -4,7 +4,6 @@
 #include <obs.h>
 
 #include <QApplication>
-#include <QFormLayout>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QWidget>
@@ -15,267 +14,148 @@
 #include <cstring>
 
 namespace {
-constexpr int kPollIntervalMs = 250;
+constexpr int kPollIntervalMs = 150;
 constexpr const char *kFilterId = "3d_pinfx_filter";
 constexpr const char *kFilterName = "3D PinFX";
 
-struct Corner {
-    double x;
-    double y;
-};
+struct Corner { double x, y; };
+using Corners = std::array<Corner, 4>;
 
-std::array<Corner, 4> readCorners(obs_source_t *filter)
+Corners readCorners(obs_source_t *filter)
 {
-    std::array<Corner, 4> result{{
-        {0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}, {0.0, 1.0}
-    }};
-    obs_data_t *settings = obs_source_get_settings(filter);
-    static const char *names[4][2] = {
-        {"corner_tl_x", "corner_tl_y"},
-        {"corner_tr_x", "corner_tr_y"},
-        {"corner_br_x", "corner_br_y"},
-        {"corner_bl_x", "corner_bl_y"}
-    };
-    for (int i = 0; i < 4; ++i) {
-        result[i].x = obs_data_get_double(settings, names[i][0]);
-        result[i].y = obs_data_get_double(settings, names[i][1]);
-    }
-    obs_data_release(settings);
-    return result;
+    Corners c{{{0,0},{1,0},{1,1},{0,1}}};
+    obs_data_t *s = obs_source_get_settings(filter);
+    const char *keys[4][2]={{"corner_tl_x","corner_tl_y"},{"corner_tr_x","corner_tr_y"},
+                            {"corner_br_x","corner_br_y"},{"corner_bl_x","corner_bl_y"}};
+    for(int i=0;i<4;i++){ c[i].x=obs_data_get_double(s,keys[i][0]); c[i].y=obs_data_get_double(s,keys[i][1]); }
+    obs_data_release(s);
+    return c;
+}
+void writeCorners(obs_source_t *filter,const Corners &c)
+{
+    obs_data_t *s=obs_source_get_settings(filter);
+    const char *keys[4][2]={{"corner_tl_x","corner_tl_y"},{"corner_tr_x","corner_tr_y"},
+                            {"corner_br_x","corner_br_y"},{"corner_bl_x","corner_bl_y"}};
+    for(int i=0;i<4;i++){obs_data_set_double(s,keys[i][0],c[i].x);obs_data_set_double(s,keys[i][1],c[i].y);}
+    obs_source_update(filter,s);
+    obs_data_release(s);
 }
 
-void writeCorners(obs_source_t *filter, const std::array<Corner, 4> &corners)
-{
-    static const char *names[4][2] = {
-        {"corner_tl_x", "corner_tl_y"},
-        {"corner_tr_x", "corner_tr_y"},
-        {"corner_br_x", "corner_br_y"},
-        {"corner_bl_x", "corner_bl_y"}
-    };
-    obs_data_t *settings = obs_source_get_settings(filter);
-    for (int i = 0; i < 4; ++i) {
-        obs_data_set_double(settings, names[i][0], corners[i].x);
-        obs_data_set_double(settings, names[i][1], corners[i].y);
-    }
-    obs_source_update(filter, settings);
-    obs_data_release(settings);
-}
-
-class CornerPinEditor final : public QWidget {
+class PreviewHandles final : public QWidget {
 public:
-    explicit CornerPinEditor(obs_source_t *filter, QWidget *parent = nullptr)
-        : QWidget(parent), filter_(obs_source_get_ref(filter)),
+    PreviewHandles(obs_source_t *filter, obs_source_t *source, QWidget *parent)
+        : QWidget(parent), filter_(obs_source_get_ref(filter)), source_(obs_source_get_ref(source)),
           corners_(readCorners(filter))
     {
-        setObjectName(QStringLiteral("PinFXCornerPinEditor"));
-        setMinimumHeight(230);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setAttribute(Qt::WA_TransparentForMouseEvents,false);
+        setAttribute(Qt::WA_NoSystemBackground,true);
+        setAttribute(Qt::WA_TranslucentBackground,true);
         setMouseTracking(true);
-        setToolTip(QStringLiteral("Drag the four yellow corners to set the perspective"));
+        setCursor(Qt::CrossCursor);
     }
-
-    ~CornerPinEditor() override
-    {
-        if (filter_)
-            obs_source_release(filter_);
+    ~PreviewHandles() override {
+        if(filter_) obs_source_release(filter_);
+        if(source_) obs_source_release(source_);
     }
-
+    void refresh() { corners_=readCorners(filter_); update(); }
 protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.fillRect(rect(), QColor(28, 30, 34));
-
-        const QRectF area = canvasRect();
-        p.setPen(QPen(QColor(95, 100, 108), 1, Qt::DashLine));
-        p.drawRect(area);
-
-        std::array<QPointF, 4> points;
-        for (int i = 0; i < 4; ++i)
-            points[i] = QPointF(area.left() + corners_[i].x * area.width(),
-                                area.top() + corners_[i].y * area.height());
-
-        p.setPen(QPen(QColor(255, 205, 35), 2.0));
-        for (int i = 0; i < 4; ++i)
-            p.drawLine(points[i], points[(i + 1) % 4]);
-
-        for (const QPointF &point : points) {
-            p.setPen(QPen(QColor(25, 25, 25), 1));
-            p.setBrush(QColor(255, 205, 35));
-            p.drawEllipse(point, 6.5, 6.5);
-        }
-
-        p.setPen(QColor(210, 214, 220));
-        p.drawText(QRectF(8, height() - 24, width() - 16, 18),
-                   Qt::AlignLeft | Qt::AlignVCenter,
-                   QStringLiteral("Drag corners to adjust perspective"));
+    QRectF imageRect() const {
+        const double sw=std::max(1u,obs_source_get_width(source_));
+        const double sh=std::max(1u,obs_source_get_height(source_));
+        const double scale=std::min(width()/sw,height()/sh);
+        const double w=sw*scale,h=sh*scale;
+        return QRectF((width()-w)*0.5,(height()-h)*0.5,w,h);
     }
-
-    void mousePressEvent(QMouseEvent *event) override
-    {
-        if (event->button() != Qt::LeftButton)
-            return;
-        const QRectF area = canvasRect();
-        const QPointF pos = event->position();
-        double best = 15.0 * 15.0;
-        int found = -1;
-        for (int i = 0; i < 4; ++i) {
-            const QPointF point(area.left() + corners_[i].x * area.width(),
-                                area.top() + corners_[i].y * area.height());
-            const double dx = point.x() - pos.x();
-            const double dy = point.y() - pos.y();
-            const double distance = dx * dx + dy * dy;
-            if (distance < best) {
-                best = distance;
-                found = i;
-            }
-        }
-        dragging_ = found;
-        if (dragging_ >= 0)
-            event->accept();
-        else
-            event->ignore();
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this); p.setRenderHint(QPainter::Antialiasing,true);
+        const QRectF r=imageRect();
+        QPointF pts[4];
+        for(int i=0;i<4;i++) pts[i]={r.left()+corners_[i].x*r.width(),r.top()+corners_[i].y*r.height()};
+        p.setPen(QPen(QColor(255,205,35),2.0));
+        for(int i=0;i<4;i++) p.drawLine(pts[i],pts[(i+1)%4]);
+        for(auto &pt:pts){p.setPen(QPen(QColor(30,30,30),1));p.setBrush(QColor(255,205,35));p.drawEllipse(pt,6.5,6.5);}
     }
-
-    void mouseMoveEvent(QMouseEvent *event) override
-    {
-        if (dragging_ < 0 || !filter_)
-            return;
-        const QRectF area = canvasRect();
-        corners_[dragging_].x = std::clamp(
-            (event->position().x() - area.left()) / area.width(), 0.0, 1.0);
-        corners_[dragging_].y = std::clamp(
-            (event->position().y() - area.top()) / area.height(), 0.0, 1.0);
-        writeCorners(filter_, corners_);
-        update();
-        event->accept();
+    void mousePressEvent(QMouseEvent *e) override {
+        if(e->button()!=Qt::LeftButton)return;
+        const QRectF r=imageRect(); double best=17*17; int hit=-1;
+        for(int i=0;i<4;i++){QPointF p(r.left()+corners_[i].x*r.width(),r.top()+corners_[i].y*r.height());
+            const double dx=p.x()-e->position().x(),dy=p.y()-e->position().y(),d=dx*dx+dy*dy;
+            if(d<best){best=d;hit=i;}}
+        dragging_=hit; if(hit>=0)e->accept();else e->ignore();
     }
-
-    void mouseReleaseEvent(QMouseEvent *event) override
-    {
-        if (event->button() == Qt::LeftButton && dragging_ >= 0) {
-            dragging_ = -1;
-            event->accept();
-            return;
-        }
-        event->ignore();
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if(dragging_<0)return;
+        const QRectF r=imageRect();
+        corners_[dragging_].x=std::clamp((e->position().x()-r.left())/r.width(),0.0,1.0);
+        corners_[dragging_].y=std::clamp((e->position().y()-r.top())/r.height(),0.0,1.0);
+        writeCorners(filter_,corners_); update(); e->accept();
     }
-
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        if(e->button()==Qt::LeftButton && dragging_>=0){dragging_=-1;e->accept();return;} e->ignore();
+    }
 private:
-    QRectF canvasRect() const
-    {
-        constexpr qreal margin = 18.0;
-        constexpr qreal aspect = 16.0 / 9.0;
-        qreal w = std::max<qreal>(1.0, width() - 2.0 * margin);
-        qreal h = w / aspect;
-        if (h > height() - 2.0 * margin - 20.0) {
-            h = height() - 2.0 * margin - 20.0;
-            w = h * aspect;
-        }
-        return QRectF((width() - w) / 2.0, margin, w, h);
-    }
-
-    obs_source_t *filter_ = nullptr;
-    std::array<Corner, 4> corners_{};
-    int dragging_ = -1;
+    obs_source_t *filter_=nullptr,*source_=nullptr;
+    Corners corners_{};
+    int dragging_=-1;
 };
-} // namespace
+}
 
-PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent) : QObject(parent)
-{
+PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent):QObject(parent){
     scanTimer.setInterval(kPollIntervalMs);
-    connect(&scanTimer, &QTimer::timeout, this, [this] { tick(); });
+    connect(&scanTimer,&QTimer::timeout,this,[this]{tick();});
 }
-
-PinFXPreviewOverlay::~PinFXPreviewOverlay()
-{
+PinFXPreviewOverlay::~PinFXPreviewOverlay(){
     scanTimer.stop();
-    if (targetSource)
-        obs_source_release(targetSource);
+    if(overlay) delete overlay;
+    if(filterSource)obs_source_release(filterSource);
+    if(targetSource)obs_source_release(targetSource);
 }
-
-void PinFXPreviewOverlay::start()
-{
-    tick();
-    scanTimer.start();
-}
-
-void PinFXPreviewOverlay::setEditTarget(obs_source_t *source, bool enabled)
-{
-    if (targetSource != source) {
-        if (targetSource)
-            obs_source_release(targetSource);
-        targetSource = source ? obs_source_get_ref(source) : nullptr;
-        propertiesContainer.clear();
-        editor.clear();
+void PinFXPreviewOverlay::start(){tick();scanTimer.start();}
+void PinFXPreviewOverlay::setEditTarget(obs_source *source,bool enabled){
+    if(targetSource!=source){
+        if(targetSource)obs_source_release(targetSource);
+        targetSource=source?obs_source_get_ref(source):nullptr;
+        if(filterSource)obs_source_release(filterSource);
+        filterSource=nullptr;
+        if(overlay){delete overlay;overlay=nullptr;}
     }
-    editMode = enabled;
-    tick();
+    editMode=enabled;tick();
 }
-
-void PinFXPreviewOverlay::clearEditTarget(obs_source_t *source)
-{
-    if (targetSource == source)
-        setEditTarget(nullptr, false);
-}
-
-void PinFXPreviewOverlay::tick()
-{
-    if (!editMode || !targetSource) {
-        if (editor)
-            editor->hide();
-        return;
+void PinFXPreviewOverlay::clearEditTarget(obs_source *source){if(targetSource==source)setEditTarget(nullptr,false);}
+void PinFXPreviewOverlay::tick(){
+    if(!editMode||!targetSource){if(overlay)overlay->hide();return;}
+    const QString name=QString::fromUtf8(obs_source_get_name(targetSource));
+    QWidget *win=nullptr;
+    for(QWidget *w:QApplication::topLevelWidgets()){
+        if(w->isVisible() && QString::fromLatin1(w->metaObject()->className())=="OBSBasicFilters"
+           && w->windowTitle().contains(name,Qt::CaseSensitive)){win=w;break;}
     }
-
-    const QString sourceName = QString::fromUtf8(obs_source_get_name(targetSource));
-    QWidget *matchedWindow = nullptr;
-    for (QWidget *window : QApplication::topLevelWidgets()) {
-        if (window->isVisible() &&
-            QString::fromLatin1(window->metaObject()->className()) ==
-                QStringLiteral("OBSBasicFilters") &&
-            window->windowTitle().contains(sourceName, Qt::CaseSensitive)) {
-            matchedWindow = window;
-            break;
+    filtersWindow=win;
+    if(!win){if(overlay)overlay->hide();return;}
+    obs_source_t *f=obs_source_get_filter_by_name(targetSource,kFilterName);
+    if(!f)return;
+    if(std::strcmp(obs_source_get_id(f),kFilterId)!=0){obs_source_release(f);return;}
+    if(filterSource!=f){
+        if(filterSource)obs_source_release(filterSource);
+        filterSource=obs_source_get_ref(f);
+        if(overlay){delete overlay;overlay=nullptr;}
+    }
+    QWidget *display=nullptr;
+    for(QWidget *w:win->findChildren<QWidget*>()){
+        if(QString::fromLatin1(w->metaObject()->className())=="OBSQTDisplay"){display=w;break;}
+    }
+    previewDisplay=display;
+    if(display){
+        if(!overlay){
+            overlay=new PreviewHandles(filterSource,targetSource,display);
+            overlay->setGeometry(display->rect());
+            overlay->show(); overlay->raise();
+        }else{
+            overlay->setParent(display);
+            overlay->setGeometry(display->rect());
+            static_cast<PreviewHandles*>(overlay.data())->refresh();
+            overlay->show(); overlay->raise();
         }
     }
-    filtersWindow = matchedWindow;
-    if (!filtersWindow) {
-        if (editor)
-            editor->hide();
-        return;
-    }
-
-    obs_source_t *filter = obs_source_get_filter_by_name(targetSource, kFilterName);
-    if (!filter)
-        return;
-    const bool valid = std::strcmp(obs_source_get_id(filter), kFilterId) == 0;
-    if (!valid) {
-        obs_source_release(filter);
-        return;
-    }
-
-    QWidget *container = nullptr;
-    const auto containers = filtersWindow->findChildren<QWidget *>(
-        QStringLiteral("PropertiesContainer"));
-    if (!containers.isEmpty())
-        container = containers.first();
-
-    if (container && (container != propertiesContainer || !editor)) {
-        if (editor)
-            editor->deleteLater();
-        propertiesContainer = container;
-        auto *layout = qobject_cast<QFormLayout *>(container->layout());
-        if (layout) {
-            auto *cornerEditor = new CornerPinEditor(filter, container);
-            layout->addRow(QStringLiteral("Corner Pin"), cornerEditor);
-            editor = cornerEditor;
-            blog(LOG_INFO, "[3d-pinfx] Corner Pin editor inserted into OBS Properties view");
-        }
-    }
-
-    if (editor)
-        editor->setVisible(container && container == propertiesContainer);
-
-    obs_source_release(filter);
+    obs_source_release(f);
 }
