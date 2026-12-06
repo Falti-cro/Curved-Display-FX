@@ -179,10 +179,23 @@ Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
     const int next=(edge+1)%4;
     // Only the two endpoints of the dragged edge are constrained. An
     // endpoint already beyond the soft margin may always move back inward.
+    // Edge handles move along the edge's normal. For top/bottom edges
+    // the constrained canvas axis is Y; for left/right edges it is X.
+    // Checking the tangential coordinate as well can reject a valid inward
+    // move on a slanted perspective edge (one endpoint drifts tangentially).
+    const bool verticalSide = (edge == 1 || edge == 3);
+    auto endpointWithin = [&](int index, const Corners &q) {
+        if (verticalSide) {
+            return coordinateWithinOrMovingInward(
+                from[index].x, q[index].x, marginX, 1.0-marginX);
+        }
+        return coordinateWithinOrMovingInward(
+            from[index].y, q[index].y, marginY, 1.0-marginY);
+    };
     auto acceptable = [&](const Corners &q) {
         return isValidQuad(q) &&
-               pointWithinOrMovingInward(from[edge], q[edge], marginX, marginY) &&
-               pointWithinOrMovingInward(from[next], q[next], marginX, marginY);
+               endpointWithin(edge, q) &&
+               endpointWithin(next, q);
     };
     if (acceptable(candidate))
         return candidate;
