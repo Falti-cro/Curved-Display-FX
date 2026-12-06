@@ -121,21 +121,35 @@ bool isValidQuad(const Corners &q)
     return std::isfinite(signedArea) && signedArea > minCross*4.0;
 }
 
-bool pointInsideBounds(const Corner &p, double marginX, double marginY)
+bool coordinateWithinOrMovingInward(double from, double to,
+                                     double minimum, double maximum)
 {
-    return p.x >= marginX && p.x <= 1.0-marginX &&
-           p.y >= marginY && p.y <= 1.0-marginY;
+    // A handle can already be beyond the soft margin because of perspective
+    // mapping or a previously valid transform. Do not trap it there: allow
+    // movement back toward the canvas, while forbidding movement farther out.
+    if (from < minimum)
+        return to >= from && to <= maximum;
+    if (from > maximum)
+        return to <= from && to >= minimum;
+    return to >= minimum && to <= maximum;
+}
+
+bool pointWithinOrMovingInward(const Corner &from, const Corner &to,
+                               double marginX, double marginY)
+{
+    return coordinateWithinOrMovingInward(from.x, to.x, marginX, 1.0-marginX) &&
+           coordinateWithinOrMovingInward(from.y, to.y, marginY, 1.0-marginY);
 }
 
 Corners constrainCornerMove(const Corners &from, const Corners &candidate,
                             int movedCorner, double marginX, double marginY)
 {
-    // Only the actively dragged handle is subject to the canvas margin.
-    // Other corners may legitimately already sit on/outside that margin;
-    // they must never prevent this handle from moving.
+    // Only the actively dragged handle is constrained. If it starts outside
+    // the soft margin, inward movement remains possible.
     auto acceptable = [&](const Corners &q) {
         return isValidQuad(q) &&
-               pointInsideBounds(q[movedCorner], marginX, marginY);
+               pointWithinOrMovingInward(from[movedCorner], q[movedCorner],
+                                         marginX, marginY);
     };
     if (acceptable(candidate))
         return candidate;
@@ -163,12 +177,12 @@ Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
                           int edge, double marginX, double marginY)
 {
     const int next=(edge+1)%4;
-    // Only the two endpoints of the dragged edge are constrained. A
-    // different corner at the canvas limit cannot lock this edge.
+    // Only the two endpoints of the dragged edge are constrained. An
+    // endpoint already beyond the soft margin may always move back inward.
     auto acceptable = [&](const Corners &q) {
         return isValidQuad(q) &&
-               pointInsideBounds(q[edge], marginX, marginY) &&
-               pointInsideBounds(q[next], marginX, marginY);
+               pointWithinOrMovingInward(from[edge], q[edge], marginX, marginY) &&
+               pointWithinOrMovingInward(from[next], q[next], marginX, marginY);
     };
     if (acceptable(candidate))
         return candidate;
