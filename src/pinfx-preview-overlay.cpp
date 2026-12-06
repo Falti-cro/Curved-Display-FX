@@ -1065,7 +1065,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         }
 
         const bool shiftHeld =
-            shiftHeld;
+            (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
         const Qt::KeyboardModifiers eventModifiers = mouse->modifiers();
         const double dpr = displayWidget->devicePixelRatioF();
         const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
@@ -1218,18 +1218,6 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     shiftHeld;
                 const Corners limited=constrainEdgeMove(
                     visible,candidate,draggingEdge,marginX,marginY,allowOutside);
-                if (shiftHeld && shouldLogShiftDrag())
-                    blog(LOG_INFO,
-                         "[3D PinFX][SHIFT] mode=edge index=%d eventMods=0x%x "
-                         "appShift=%d axis=(%.4f,%.4f) rawDelta=(%.5f,%.5f) "
-                         "candidateA=(%.5f,%.5f) candidateB=(%.5f,%.5f) "
-                         "limitedA=(%.5f,%.5f) limitedB=(%.5f,%.5f)",
-                         draggingEdge, (unsigned)eventModifiers, shiftHeld,
-                         axisX, axisY, rawDx, rawDy,
-                         candidate[draggingEdge].x, candidate[draggingEdge].y,
-                         candidate[next].x, candidate[next].y,
-                         limited[draggingEdge].x, limited[draggingEdge].y,
-                         limited[next].x, limited[next].y);
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
                     src[i]=inner[i];
@@ -1239,8 +1227,17 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 const bool homographySolved =
                     solveHomographyFromPoints(src,dst,adjusted);
                 if (shiftHeld && shouldLogShiftDrag())
-                    blog(LOG_INFO,"[3D PinFX][SHIFT] mode=edge homographySolved=%d",
-                         homographySolved);
+                    blog(LOG_INFO,
+                         "[3D PinFX][SHIFT] mode=edge index=%d eventMods=0x%x "
+                         "appShift=%d axis=(%.4f,%.4f) delta=(%.5f,%.5f) "
+                         "A=(%.5f,%.5f)->(%.5f,%.5f) "
+                         "B=(%.5f,%.5f)->(%.5f,%.5f) homographySolved=%d",
+                         draggingEdge, (unsigned)eventModifiers, shiftHeld,
+                         axisX, axisY, rawDx, rawDy,
+                         visible[draggingEdge].x, visible[draggingEdge].y,
+                         limited[draggingEdge].x, limited[draggingEdge].y,
+                         visible[next].x, visible[next].y,
+                         limited[next].x, limited[next].y, homographySolved);
                 if (homographySolved) {
                     const Point unit[4]={{0,0},{1,0},{1,1},{0,1}};
                     Corners updated{};
@@ -1290,13 +1287,6 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 // quad to become degenerate or invert its winding.
                 const Corners limited=constrainCornerMove(
                     visible,candidate,draggingCorner,marginX,marginY,allowOutside);
-                if (shiftHeld && shouldLogShiftDrag())
-                    blog(LOG_INFO,
-                         "[3D PinFX][SHIFT] mode=corner index=%d eventMods=0x%x "
-                         "appShift=%d rawTarget=(%.5f,%.5f) limited=(%.5f,%.5f)",
-                         draggingCorner, (unsigned)eventModifiers, shiftHeld,
-                         rawTargetX, rawTargetY,
-                         limited[draggingCorner].x, limited[draggingCorner].y);
 
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
@@ -1308,7 +1298,13 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 const bool homographySolved =
                     solveHomographyFromPoints(src,dst,adjusted);
                 if (shiftHeld && shouldLogShiftDrag())
-                    blog(LOG_INFO,"[3D PinFX][SHIFT] mode=corner homographySolved=%d",
+                    blog(LOG_INFO,
+                         "[3D PinFX][SHIFT] mode=corner index=%d eventMods=0x%x "
+                         "appShift=%d target=(%.5f,%.5f) limited=(%.5f,%.5f) "
+                         "homographySolved=%d",
+                         draggingCorner, (unsigned)eventModifiers, shiftHeld,
+                         rawTargetX, rawTargetY,
+                         limited[draggingCorner].x, limited[draggingCorner].y,
                          homographySolved);
                 if (homographySolved) {
                     Corners updated=corners;
