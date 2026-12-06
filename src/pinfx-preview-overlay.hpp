@@ -39,4 +39,5 @@ private:
     obs_display_t *displayHandle = nullptr;
     bool editMode = false;
     int draggingCorner = -1;
+    gs_texrender_t *overlayRender = nullptr;
 };

@@ -29,6 +29,8 @@ struct PinFXFilter {
     std::atomic_bool stateSent{false};
     std::array<float,8> corners{{0,0,1,0,1,1,0,1}};
     float zoom=1.0f;
+    bool mirrorVertical=false;
+    bool mirrorHorizontal=false;
     bool processedFrame=false;
     enum gs_color_space space=GS_CS_SRGB;
     std::atomic_uint64_t renderFrames{0};
@@ -65,6 +67,8 @@ void load_transform(PinFXFilter *c,obs_data_t *s){
                             {"corner_br_x","corner_br_y"},{"corner_bl_x","corner_bl_y"}};
     for(int i=0;i<4;i++){c->corners[i*2]=(float)obs_data_get_double(s,keys[i][0]);c->corners[i*2+1]=(float)obs_data_get_double(s,keys[i][1]);}
     c->zoom=(float)obs_data_get_double(s,"zoom");
+    c->mirrorVertical=obs_data_get_bool(s,"mirror_vertical");
+    c->mirrorHorizontal=obs_data_get_bool(s,"mirror_horizontal");
 }
 void *pinfx_filter_create(obs_data_t *s,obs_source_t *source){
     auto*c=new PinFXFilter;
@@ -87,13 +91,43 @@ void pinfx_filter_destroy(void *data){
     delete c;
 }
 void pinfx_filter_remove(void*,obs_source_t *parent){if(parent)queue_overlay_target(parent,true);}
-obs_properties_t *pinfx_filter_properties(void*){
+bool pinfx_toggle_mirror_vertical(obs_properties_t *, obs_property_t *, void *data)
+{
+    auto *c=static_cast<PinFXFilter *>(data);
+    if (!c || !c->filterSource)
+        return false;
+    obs_data_t *settings=obs_source_get_settings(c->filterSource);
+    obs_data_set_bool(settings,"mirror_vertical",
+                      !obs_data_get_bool(settings,"mirror_vertical"));
+    obs_source_update(c->filterSource,settings);
+    obs_data_release(settings);
+    return false;
+}
+bool pinfx_toggle_mirror_horizontal(obs_properties_t *, obs_property_t *, void *data)
+{
+    auto *c=static_cast<PinFXFilter *>(data);
+    if (!c || !c->filterSource)
+        return false;
+    obs_data_t *settings=obs_source_get_settings(c->filterSource);
+    obs_data_set_bool(settings,"mirror_horizontal",
+                      !obs_data_get_bool(settings,"mirror_horizontal"));
+    obs_source_update(c->filterSource,settings);
+    obs_data_release(settings);
+    return false;
+}
+obs_properties_t *pinfx_filter_properties(void *data){
     obs_properties_t*p=obs_properties_create();
     obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
+    obs_properties_add_button2(p,"mirror_vertical","Vertikal spiegeln",
+                               pinfx_toggle_mirror_vertical,data);
+    obs_properties_add_button2(p,"mirror_horizontal","Horizontal spiegeln",
+                               pinfx_toggle_mirror_horizontal,data);
     return p;
 }
 void pinfx_filter_defaults(obs_data_t*s){
     obs_data_set_default_double(s,"zoom",1.0);
+    obs_data_set_default_bool(s,"mirror_vertical",false);
+    obs_data_set_default_bool(s,"mirror_horizontal",false);
     obs_data_set_default_double(s,"corner_tl_x",0);obs_data_set_default_double(s,"corner_tl_y",0);
     obs_data_set_default_double(s,"corner_tr_x",1);obs_data_set_default_double(s,"corner_tr_y",0);
     obs_data_set_default_double(s,"corner_br_x",1);obs_data_set_default_double(s,"corner_br_y",1);
@@ -243,10 +277,12 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
             }
 
             gs_render_start(true);
-            const auto emitVertex = [](double u, double v, const Point &p,
+            const auto emitVertex = [c](double u, double v, const Point &p,
                                        uint32_t width, uint32_t height) {
                 gs_color(0xFFFFFFFF);
-                gs_texcoord((float)u, (float)v, 0);
+                const double texU=c->mirrorHorizontal ? 1.0-u : u;
+                const double texV=c->mirrorVertical ? 1.0-v : v;
+                gs_texcoord((float)texU, (float)texV, 0);
                 gs_vertex2f((float)(p.x * width), (float)(p.y * height));
             };
             for (int y = 0; y < subdivisions; ++y) {
@@ -321,8 +357,11 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 const Point p10 = mapPoint(homography, u1, v0);
                 const Point p11 = mapPoint(homography, u1, v1);
                 const Point p01 = mapPoint(homography, u0, v1);
-                const auto emitVertex = [](double u, double v, const Point &p, uint32_t width, uint32_t height) {
-                    gs_color(0xFFFFFFFF); gs_texcoord((float)u, (float)v, 0);
+                const auto emitVertex = [c](double u, double v, const Point &p, uint32_t width, uint32_t height) {
+                    gs_color(0xFFFFFFFF);
+                    const double texU=c->mirrorHorizontal ? 1.0-u : u;
+                    const double texV=c->mirrorVertical ? 1.0-v : v;
+                    gs_texcoord((float)texU, (float)texV, 0);
                     gs_vertex2f((float)(p.x * width), (float)(p.y * height));
                 };
                 emitVertex(u0,v0,p00,w,h); emitVertex(u1,v0,p10,w,h); emitVertex(u1,v1,p11,w,h);

@@ -237,6 +237,12 @@ PinFXPreviewOverlay::~PinFXPreviewOverlay()
 {
     scanTimer.stop();
     detachDrawCallback();
+    if (overlayRender) {
+        obs_enter_graphics();
+        gs_texrender_destroy(overlayRender);
+        obs_leave_graphics();
+        overlayRender = nullptr;
+    }
 
     if (displayWidget)
         displayWidget->removeEventFilter(this);
@@ -473,45 +479,71 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     for (int i=0;i<4;++i)
         points[i] = {r.x + imageCorners[i].x*r.w, r.y + imageCorners[i].y*r.h};
 
-    gs_viewport_push();
-    gs_projection_push();
-    gs_matrix_push();
-    gs_set_viewport(0, 0, (int)cx, (int)cy);
-    gs_ortho(0.0f, (float)cx, 0.0f, (float)cy, -100.0f, 100.0f);
+    // Render only the guides at 4x resolution and downsample them. This
+    // antialiases strokes and circular handles without touching the image.
+    constexpr uint32_t aaScale=4;
+    const uint32_t aaW=cx*aaScale, aaH=cy*aaScale;
+    if (!overlayRender)
+        overlayRender=gs_texrender_create(GS_RGBA,GS_ZS_NONE);
+    else
+        gs_texrender_reset(overlayRender);
 
-    gs_blend_state_push();
-    gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+    if (overlayRender && gs_texrender_begin(overlayRender,aaW,aaH)) {
+        gs_viewport_push();
+        gs_projection_push();
+        gs_matrix_push();
+        gs_set_viewport(0,0,(int)aaW,(int)aaH);
+        gs_ortho(0.0f,(float)aaW,0.0f,(float)aaH,-100.0f,100.0f);
+        struct vec4 clearColor;
+        vec4_zero(&clearColor);
+        gs_clear(GS_CLEAR_COLOR,&clearColor,0.0f,0);
 
-    gs_effect_t *effect = obs_get_base_effect(OBS_EFFECT_SOLID);
-    gs_eparam_t *colorParam = effect
-        ? gs_effect_get_param_by_name(effect, "color") : nullptr;
-    if (effect && colorParam) {
-        struct vec4 color;
-        // Recreate OBS' thin filled-line geometry with the public graphics
-        // primitives exposed to plugins (gs_draw_quadf is UI-internal).
-        vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
-        drawSolid(effect, colorParam, color, [&] {
-            for (int i=0;i<4;++i)
-                lineQuad(points[i],points[(i+1)%4],1.0);
-        });
+        gs_blend_state_push();
+        gs_blend_function(GS_BLEND_SRCALPHA,GS_BLEND_INVSRCALPHA);
+        gs_effect_t *solid=obs_get_base_effect(OBS_EFFECT_SOLID);
+        gs_eparam_t *colorParam=solid
+            ? gs_effect_get_param_by_name(solid,"color") : nullptr;
+        if (solid && colorParam) {
+            struct vec4 color;
+            vec4_set(&color,1.0f,0.80f,0.10f,1.0f);
+            drawSolid(solid,colorParam,color,[&] {
+                for (int i=0;i<4;++i) {
+                    const Vec2 a{points[i].x*aaScale,points[i].y*aaScale};
+                    const Vec2 b{points[(i+1)%4].x*aaScale,
+                                 points[(i+1)%4].y*aaScale};
+                    lineQuad(a,b,1.0*aaScale);
+                }
+            });
+            vec4_set(&color,0.08f,0.08f,0.08f,1.0f);
+            drawSolid(solid,colorParam,color,[&] {
+                for (const Vec2 &p:points)
+                    circle({p.x*aaScale,p.y*aaScale},7.5*aaScale);
+            });
+            vec4_set(&color,1.0f,0.80f,0.10f,1.0f);
+            drawSolid(solid,colorParam,color,[&] {
+                for (const Vec2 &p:points)
+                    circle({p.x*aaScale,p.y*aaScale},5.5*aaScale);
+            });
+        }
+        gs_blend_state_pop();
+        gs_matrix_pop();
+        gs_projection_pop();
+        gs_viewport_pop();
+        gs_texrender_end(overlayRender);
 
-        vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
-        drawSolid(effect, colorParam, color, [&] {
-            for (const Vec2 &p : points)
-                circle(p, 7.5);
-        });
-
-        vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
-        drawSolid(effect, colorParam, color, [&] {
-            for (const Vec2 &p : points)
-                circle(p, 5.5);
-        });
+        gs_texture_t *overlayTexture=gs_texrender_get_texture(overlayRender);
+        gs_effect_t *effect=obs_get_base_effect(OBS_EFFECT_DEFAULT);
+        gs_eparam_t *imageParam=effect
+            ? gs_effect_get_param_by_name(effect,"image") : nullptr;
+        if (overlayTexture && effect && imageParam) {
+            gs_effect_set_texture(imageParam,overlayTexture);
+            gs_blend_state_push();
+            gs_blend_function(GS_BLEND_SRCALPHA,GS_BLEND_INVSRCALPHA);
+            while (gs_effect_loop(effect,"Draw"))
+                gs_draw_sprite(overlayTexture,0,cx,cy);
+            gs_blend_state_pop();
+        }
     }
-
-    gs_blend_state_pop();
-    gs_matrix_pop();
-    gs_projection_pop();
-    gs_viewport_pop();
 
     obs_source_release(source);
     obs_source_release(filter);
