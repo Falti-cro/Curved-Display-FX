@@ -13,8 +13,6 @@
 #include <QPaintEvent>
 #include <QWidget>
 
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 
 #include <algorithm>
@@ -212,7 +210,7 @@ bool filterIsEnabled(obs_source_t *source)
 QWidget *activeFiltersWindowMatches(obs_source_t *source)
 {
     if (!source)
-        return false;
+        return nullptr;
 
     QWidget *active = QApplication::activeWindow();
     if (!active)
