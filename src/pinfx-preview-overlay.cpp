@@ -213,7 +213,6 @@ void circle(const Vec2 &center, double radius)
     }
 }
 
-template<typename Draw>
 static const char *kOverlayDownsampleEffect = R"(
 uniform float4x4 ViewProj;
 uniform texture2d image;
@@ -262,6 +261,7 @@ technique Downsample {
 }
 )";
 
+template<typename Draw>
 void drawSolid(gs_effect_t *effect, gs_eparam_t *colorParam,
                const struct vec4 &color, Draw draw)
 {
@@ -285,13 +285,17 @@ PinFXPreviewOverlay::~PinFXPreviewOverlay()
 {
     scanTimer.stop();
     detachDrawCallback();
-    if (overlayRender) {
+    if (overlayRender || overlayDownsampleEffect) {
         obs_enter_graphics();
-        gs_texrender_destroy(overlayRender);
-        if (overlayDownsampleEffect)
+        if (overlayRender) {
+            gs_texrender_destroy(overlayRender);
+            overlayRender = nullptr;
+        }
+        if (overlayDownsampleEffect) {
             gs_effect_destroy(overlayDownsampleEffect);
+            overlayDownsampleEffect = nullptr;
+        }
         obs_leave_graphics();
-        overlayRender = nullptr;
     }
 
     if (displayWidget)
