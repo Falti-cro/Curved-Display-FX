@@ -379,6 +379,8 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
     // 4x supersampling: rasterize the warped mesh at four times the
     // output width and height, then downsample with OBS' linear sampler.
     // This gives the edge coverage substantially more subpixel samples.
+    // Perspective guides are drawn into this same 4x target, so the final
+    // linear downsample antialiases their edges together with the transformed image.
     constexpr uint32_t aaScale = 4;
     const uint32_t aaWidth = w * aaScale;
     const uint32_t aaHeight = h * aaScale;
