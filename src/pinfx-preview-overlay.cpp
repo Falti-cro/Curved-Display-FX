@@ -2,16 +2,18 @@
 
 #include <obs-module.h>
 #include <obs.h>
+#include <qt-display.hpp>
 
 #include <QApplication>
 #include <QMouseEvent>
-#include <QPainter>
-#include <QWidget>
+#include <QPlatformSurfaceEvent>
+#include <QWindow>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 
 namespace {
 constexpr int kPollIntervalMs = 150;
@@ -24,159 +26,500 @@ using Corners = std::array<Corner, 4>;
 Corners readCorners(obs_source_t *filter)
 {
     Corners c{{{0,0},{1,0},{1,1},{0,1}}};
+    if (!filter)
+        return c;
+
     obs_data_t *s = obs_source_get_settings(filter);
-    const char *keys[4][2]={{"corner_tl_x","corner_tl_y"},{"corner_tr_x","corner_tr_y"},
-                            {"corner_br_x","corner_br_y"},{"corner_bl_x","corner_bl_y"}};
-    for(int i=0;i<4;i++){ c[i].x=obs_data_get_double(s,keys[i][0]); c[i].y=obs_data_get_double(s,keys[i][1]); }
+    const char *keys[4][2] = {
+        {"corner_tl_x","corner_tl_y"}, {"corner_tr_x","corner_tr_y"},
+        {"corner_br_x","corner_br_y"}, {"corner_bl_x","corner_bl_y"}
+    };
+    for (int i = 0; i < 4; ++i) {
+        c[i].x = obs_data_get_double(s, keys[i][0]);
+        c[i].y = obs_data_get_double(s, keys[i][1]);
+    }
     obs_data_release(s);
     return c;
 }
-void writeCorners(obs_source_t *filter,const Corners &c)
+
+void writeCorners(obs_source_t *filter, const Corners &c)
 {
-    obs_data_t *s=obs_source_get_settings(filter);
-    const char *keys[4][2]={{"corner_tl_x","corner_tl_y"},{"corner_tr_x","corner_tr_y"},
-                            {"corner_br_x","corner_br_y"},{"corner_bl_x","corner_bl_y"}};
-    for(int i=0;i<4;i++){obs_data_set_double(s,keys[i][0],c[i].x);obs_data_set_double(s,keys[i][1],c[i].y);}
-    obs_source_update(filter,s);
+    if (!filter)
+        return;
+
+    obs_data_t *s = obs_source_get_settings(filter);
+    const char *keys[4][2] = {
+        {"corner_tl_x","corner_tl_y"}, {"corner_tr_x","corner_tr_y"},
+        {"corner_br_x","corner_br_y"}, {"corner_bl_x","corner_bl_y"}
+    };
+    for (int i = 0; i < 4; ++i) {
+        obs_data_set_double(s, keys[i][0], c[i].x);
+        obs_data_set_double(s, keys[i][1], c[i].y);
+    }
+    obs_source_update(filter, s);
     obs_data_release(s);
 }
 
-class PreviewHandles final : public QWidget {
-public:
-    PreviewHandles(obs_source_t *filter, obs_source_t *source, QWidget *parent)
-        : QWidget(parent), filter_(obs_source_get_ref(filter)), source_(obs_source_get_ref(source)),
-          corners_(readCorners(filter))
-    {
-        setAttribute(Qt::WA_TransparentForMouseEvents,false);
-        setAttribute(Qt::WA_NoSystemBackground,true);
-        setAttribute(Qt::WA_TranslucentBackground,true);
-        setMouseTracking(true);
-        setCursor(Qt::CrossCursor);
-        blog(LOG_INFO,"[3D PinFX][EDITOR] handle widget created filter='%s' source='%s' parentClass='%s'",
-             obs_source_get_name(filter_),obs_source_get_name(source_),parent?parent->metaObject()->className():"(null)");
-    }
-    ~PreviewHandles() override {
-        if(filter_) obs_source_release(filter_);
-        if(source_) obs_source_release(source_);
-    }
-    void refresh() { corners_=readCorners(filter_); update(); }
-protected:
-    QRectF imageRect() const {
-        const double sw=std::max(1u,obs_source_get_width(source_));
-        const double sh=std::max(1u,obs_source_get_height(source_));
-        const double scale=std::min(width()/sw,height()/sh);
-        const double w=sw*scale,h=sh*scale;
-        return QRectF((width()-w)*0.5,(height()-h)*0.5,w,h);
-    }
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this); p.setRenderHint(QPainter::Antialiasing,true);
-        const QRectF r=imageRect();
-        QPointF pts[4];
-        for(int i=0;i<4;i++) pts[i]={r.left()+corners_[i].x*r.width(),r.top()+corners_[i].y*r.height()};
-        p.setPen(QPen(QColor(255,205,35),2.0));
-        for(int i=0;i<4;i++) p.drawLine(pts[i],pts[(i+1)%4]);
-        for(auto &pt:pts){p.setPen(QPen(QColor(30,30,30),1));p.setBrush(QColor(255,205,35));p.drawEllipse(pt,6.5,6.5);}
-    }
-    void mousePressEvent(QMouseEvent *e) override {
-        if(e->button()!=Qt::LeftButton)return;
-        const QRectF r=imageRect(); double best=17*17; int hit=-1;
-        for(int i=0;i<4;i++){QPointF p(r.left()+corners_[i].x*r.width(),r.top()+corners_[i].y*r.height());
-            const double dx=p.x()-e->position().x(),dy=p.y()-e->position().y(),d=dx*dx+dy*dy;
-            if(d<best){best=d;hit=i;}}
-        dragging_=hit;
-        if(hit>=0){
-            blog(LOG_INFO,"[3D PinFX][EDITOR] drag-start corner=%d at=(%.1f,%.1f) imageRect=(%.1f,%.1f %.1fx%.1f)",
-                 hit,e->position().x(),e->position().y(),r.x(),r.y(),r.width(),r.height());
-            e->accept();
-        }else e->ignore();
-    }
-    void mouseMoveEvent(QMouseEvent *e) override {
-        if(dragging_<0)return;
-        const QRectF r=imageRect();
-        corners_[dragging_].x=std::clamp((e->position().x()-r.left())/r.width(),0.0,1.0);
-        corners_[dragging_].y=std::clamp((e->position().y()-r.top())/r.height(),0.0,1.0);
-        writeCorners(filter_,corners_); update();
-        blog(LOG_DEBUG,"[3D PinFX][EDITOR] drag corner=%d normalized=(%.5f,%.5f)",
-             dragging_,corners_[dragging_].x,corners_[dragging_].y);
-        e->accept();
-    }
-    void mouseReleaseEvent(QMouseEvent *e) override {
-        if(e->button()==Qt::LeftButton && dragging_>=0){
-            blog(LOG_INFO,"[3D PinFX][EDITOR] drag-end corner=%d normalized=(%.5f,%.5f)",
-                 dragging_,corners_[dragging_].x,corners_[dragging_].y);
-            dragging_=-1;e->accept();return;
-        } e->ignore();
-    }
-private:
-    obs_source_t *filter_=nullptr,*source_=nullptr;
-    Corners corners_{};
-    int dragging_=-1;
-};
+struct Rect { double x, y, w, h; };
+
+Rect fittedImageRect(uint32_t sourceW, uint32_t sourceH,
+                     uint32_t displayW, uint32_t displayH)
+{
+    const double sw = std::max(1u, sourceW);
+    const double sh = std::max(1u, sourceH);
+    const double scale = std::min(displayW / sw, displayH / sh);
+    const double w = sw * scale;
+    const double h = sh * scale;
+    return {(displayW - w) * 0.5, (displayH - h) * 0.5, w, h};
 }
 
-PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent):QObject(parent){
+struct Vec2 { double x, y; };
+
+void vertex(double x, double y)
+{
+    gs_vertex2f((float)x, (float)y);
+}
+
+void triangle(const Vec2 &a, const Vec2 &b, const Vec2 &c)
+{
+    vertex(a.x, a.y);
+    vertex(b.x, b.y);
+    vertex(c.x, c.y);
+}
+
+void lineQuad(const Vec2 &a, const Vec2 &b, double thickness)
+{
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double length = std::hypot(dx, dy);
+    if (length < 0.001)
+        return;
+
+    const double nx = -dy / length * thickness * 0.5;
+    const double ny =  dx / length * thickness * 0.5;
+    const Vec2 p1{a.x + nx, a.y + ny};
+    const Vec2 p2{b.x + nx, b.y + ny};
+    const Vec2 p3{b.x - nx, b.y - ny};
+    const Vec2 p4{a.x - nx, a.y - ny};
+    triangle(p1, p2, p3);
+    triangle(p1, p3, p4);
+}
+
+void circle(const Vec2 &center, double radius)
+{
+    constexpr int segments = 20;
+    for (int i = 0; i < segments; ++i) {
+        const double a0 = (2.0 * M_PI * i) / segments;
+        const double a1 = (2.0 * M_PI * (i + 1)) / segments;
+        const Vec2 p0{center.x + std::cos(a0) * radius,
+                      center.y + std::sin(a0) * radius};
+        const Vec2 p1{center.x + std::cos(a1) * radius,
+                      center.y + std::sin(a1) * radius};
+        triangle(center, p0, p1);
+    }
+}
+
+template<typename Draw>
+void drawSolid(gs_effect_t *effect, gs_eparam_t *colorParam,
+               const vec4 &color, Draw draw)
+{
+    gs_effect_set_vec4(colorParam, &color);
+    while (gs_effect_loop(effect, "Solid")) {
+        gs_render_start(true);
+        draw();
+        gs_render_stop(GS_TRIS);
+    }
+}
+}
+
+PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
+    : QObject(parent)
+{
     scanTimer.setInterval(kPollIntervalMs);
-    connect(&scanTimer,&QTimer::timeout,this,[this]{tick();});
+    connect(&scanTimer, &QTimer::timeout, this, [this] { tick(); });
 }
-PinFXPreviewOverlay::~PinFXPreviewOverlay(){
+
+PinFXPreviewOverlay::~PinFXPreviewOverlay()
+{
     scanTimer.stop();
-    if(overlay) delete overlay;
-    if(filterSource)obs_source_release(filterSource);
-    if(targetSource)obs_source_release(targetSource);
+    detachDrawCallback();
+
+    if (displayWidget)
+        displayWidget->removeEventFilter(this);
+    if (displayWindow)
+        displayWindow->removeEventFilter(this);
+
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (filterSource)
+        obs_source_release(filterSource);
+    if (targetSource)
+        obs_source_release(targetSource);
+    filterSource = nullptr;
+    targetSource = nullptr;
 }
-void PinFXPreviewOverlay::start(){tick();scanTimer.start();}
-void PinFXPreviewOverlay::setEditTarget(obs_source *source,bool enabled){
-    if(targetSource!=source){
-        if(targetSource)obs_source_release(targetSource);
-        targetSource=source?obs_source_get_ref(source):nullptr;
-        if(filterSource)obs_source_release(filterSource);
-        filterSource=nullptr;
-        if(overlay){delete overlay;overlay=nullptr;}
-    }
-    editMode=enabled;tick();
+
+void PinFXPreviewOverlay::start()
+{
+    tick();
+    scanTimer.start();
 }
-void PinFXPreviewOverlay::clearEditTarget(obs_source *source){if(targetSource==source)setEditTarget(nullptr,false);}
-void PinFXPreviewOverlay::tick(){
-    if(!editMode||!targetSource){if(overlay)overlay->hide();return;}
-    const QString name=QString::fromUtf8(obs_source_get_name(targetSource));
-    QWidget *win=nullptr;
-    for(QWidget *w:QApplication::topLevelWidgets()){
-        if(w->isVisible() && QString::fromLatin1(w->metaObject()->className())=="OBSBasicFilters"
-           && w->windowTitle().contains(name,Qt::CaseSensitive)){win=w;break;}
-    }
-    filtersWindow=win;
-    if(!win){if(overlay)overlay->hide();return;}
-    obs_source_t *f=obs_source_get_filter_by_name(targetSource,kFilterName);
-    if(!f)return;
-    if(std::strcmp(obs_source_get_id(f),kFilterId)!=0){obs_source_release(f);return;}
-    if(filterSource!=f){
-        if(filterSource)obs_source_release(filterSource);
-        filterSource=obs_source_get_ref(f);
-        if(overlay){delete overlay;overlay=nullptr;}
-    }
-    QWidget *display=nullptr;
-    for(QWidget *w:win->findChildren<QWidget*>()){
-        if(QString::fromLatin1(w->metaObject()->className())=="OBSQTDisplay"){display=w;break;}
-    }
-    previewDisplay=display;
-    if(display){
-        static QWidget *lastDisplay=nullptr;
-        if(lastDisplay!=display){
-            lastDisplay=display;
-            blog(LOG_INFO,"[3D PinFX][EDITOR] OBSQTDisplay found class=%s size=%dx%d source=%s filter=%s",
-                 display->metaObject()->className(),display->width(),display->height(),
-                 obs_source_get_name(targetSource),obs_source_get_name(filterSource));
+
+void PinFXPreviewOverlay::setEditTarget(obs_source *source, bool enabled)
+{
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        if (targetSource != source) {
+            if (targetSource)
+                obs_source_release(targetSource);
+            targetSource = source ? obs_source_get_ref(source) : nullptr;
+            if (filterSource)
+                obs_source_release(filterSource);
+            filterSource = nullptr;
+            changed = true;
         }
-        if(!overlay){
-            overlay=new PreviewHandles(filterSource,targetSource,display);
-            overlay->setGeometry(display->rect());
-            overlay->show(); overlay->raise();
-        }else{
-            overlay->setParent(display);
-            overlay->setGeometry(display->rect());
-            static_cast<PreviewHandles*>(overlay.data())->refresh();
-            overlay->show(); overlay->raise();
+        editMode = enabled;
+    }
+
+    if (changed || !enabled)
+        detachDrawCallback();
+    tick();
+}
+
+void PinFXPreviewOverlay::clearEditTarget(obs_source *source)
+{
+    bool matches = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        matches = targetSource == source;
+    }
+    if (matches)
+        setEditTarget(nullptr, false);
+}
+
+void PinFXPreviewOverlay::detachDrawCallback()
+{
+    obs_display_t *oldDisplay = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        oldDisplay = displayHandle;
+        displayHandle = nullptr;
+    }
+
+    if (oldDisplay)
+        obs_display_remove_draw_callback(oldDisplay, drawPreview, this);
+}
+
+void PinFXPreviewOverlay::tick()
+{
+    obs_source_t *target = nullptr;
+    bool enabled = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        enabled = editMode;
+        if (targetSource)
+            target = obs_source_get_ref(targetSource);
+    }
+
+    if (!enabled || !target) {
+        detachDrawCallback();
+        if (target)
+            obs_source_release(target);
+        return;
+    }
+
+    const QString name = QString::fromUtf8(obs_source_get_name(target));
+    QWidget *window = nullptr;
+    for (QWidget *w : QApplication::topLevelWidgets()) {
+        if (w->isVisible() &&
+            QString::fromLatin1(w->metaObject()->className()) == "OBSBasicFilters" &&
+            w->windowTitle().contains(name, Qt::CaseSensitive)) {
+            window = w;
+            break;
         }
     }
-    obs_source_release(f);
+    filtersWindow = window;
+    if (!window) {
+        detachDrawCallback();
+        obs_source_release(target);
+        return;
+    }
+
+    obs_source_t *foundFilter =
+        obs_source_get_filter_by_name(target, kFilterName);
+    if (!foundFilter || std::strcmp(obs_source_get_id(foundFilter), kFilterId) != 0) {
+        if (foundFilter)
+            obs_source_release(foundFilter);
+        detachDrawCallback();
+        obs_source_release(target);
+        return;
+    }
+
+    bool filterChanged = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        if (filterSource != foundFilter) {
+            if (filterSource)
+                obs_source_release(filterSource);
+            filterSource = obs_source_get_ref(foundFilter);
+            filterChanged = true;
+        }
+    }
+    if (filterChanged)
+        detachDrawCallback();
+
+    OBSQTDisplay *display = nullptr;
+    for (QWidget *w : window->findChildren<QWidget *>()) {
+        if (QString::fromLatin1(w->metaObject()->className()) == "OBSQTDisplay") {
+            display = static_cast<OBSQTDisplay *>(w);
+            break;
+        }
+    }
+
+    QWidget *newWidget = display;
+    if (displayWidget != newWidget) {
+        if (displayWidget)
+            displayWidget->removeEventFilter(this);
+        if (displayWindow)
+            displayWindow->removeEventFilter(this);
+        detachDrawCallback();
+
+        displayWidget = newWidget;
+        displayWindow = display ? display->windowHandle() : nullptr;
+        if (displayWidget)
+            displayWidget->installEventFilter(this);
+        if (displayWindow)
+            displayWindow->installEventFilter(this);
+    }
+
+    obs_display_t *newHandle = display ? display->GetDisplay() : nullptr;
+    obs_display_t *currentHandle = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        currentHandle = displayHandle;
+    }
+
+    if (currentHandle && currentHandle != newHandle)
+        detachDrawCallback();
+
+    if (newHandle) {
+        bool attach = false;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if (!displayHandle) {
+                displayHandle = newHandle;
+                attach = true;
+            }
+        }
+        if (attach) {
+            obs_display_add_draw_callback(newHandle, drawPreview, this);
+            blog(LOG_INFO,
+                 "[3D PinFX][EDITOR] attached native OBS draw callback display=%p source='%s' filter='%s'",
+                 newHandle, obs_source_get_name(target), obs_source_get_name(foundFilter));
+        }
+    }
+
+    obs_source_release(foundFilter);
+    obs_source_release(target);
+}
+
+void PinFXPreviewOverlay::drawPreview(void *data, uint32_t cx, uint32_t cy)
+{
+    static_cast<PinFXPreviewOverlay *>(data)->drawHandles(cx, cy);
+}
+
+void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
+{
+    obs_source_t *filter = nullptr;
+    bool enabled = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        enabled = editMode;
+        if (filterSource)
+            filter = obs_source_get_ref(filterSource);
+    }
+    if (!enabled || !filter || !cx || !cy) {
+        if (filter)
+            obs_source_release(filter);
+        return;
+    }
+
+    obs_source_t *source = obs_filter_get_target(filter);
+    if (!source) {
+        obs_source_release(filter);
+        return;
+    }
+
+    const uint32_t sourceW = obs_source_get_width(source);
+    const uint32_t sourceH = obs_source_get_height(source);
+    if (!sourceW || !sourceH) {
+        obs_source_release(source);
+        obs_source_release(filter);
+        return;
+    }
+
+    const Corners corners = readCorners(filter);
+    const Rect r = fittedImageRect(sourceW, sourceH, cx, cy);
+    Vec2 points[4];
+    for (int i = 0; i < 4; ++i) {
+        points[i] = {r.x + corners[i].x * r.w,
+                     r.y + corners[i].y * r.h};
+    }
+
+    gs_viewport_push();
+    gs_projection_push();
+    gs_matrix_push();
+    gs_set_viewport(0, 0, (int)cx, (int)cy);
+    gs_ortho(0.0f, (float)cx, (float)cy, 0.0f, -100.0f, 100.0f);
+
+    gs_blend_state_push();
+    gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+
+    gs_effect_t *effect = obs_get_base_effect(OBS_EFFECT_SOLID);
+    gs_eparam_t *colorParam = effect
+        ? gs_effect_get_param_by_name(effect, "color") : nullptr;
+    if (effect && colorParam) {
+        vec4 color;
+        vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
+        drawSolid(effect, colorParam, color, [&] {
+            for (int i = 0; i < 4; ++i)
+                lineQuad(points[i], points[(i + 1) % 4], 2.5);
+        });
+
+        vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
+        drawSolid(effect, colorParam, color, [&] {
+            for (const Vec2 &p : points)
+                circle(p, 7.5);
+        });
+
+        vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
+        drawSolid(effect, colorParam, color, [&] {
+            for (const Vec2 &p : points)
+                circle(p, 5.5);
+        });
+    }
+
+    gs_blend_state_pop();
+    gs_matrix_pop();
+    gs_projection_pop();
+    gs_viewport_pop();
+
+    obs_source_release(source);
+    obs_source_release(filter);
+}
+
+bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == displayWindow && event->type() == QEvent::PlatformSurface) {
+        auto *surfaceEvent = static_cast<QPlatformSurfaceEvent *>(event);
+        if (surfaceEvent->surfaceEventType() ==
+            QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+            // Remove our callback before OBS destroys the native display and its callback list.
+            detachDrawCallback();
+            return false;
+        }
+    }
+
+    if (watched != displayWidget)
+        return QObject::eventFilter(watched, event);
+
+    if (event->type() == QEvent::MouseButtonPress) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() != Qt::LeftButton)
+            return false;
+
+        obs_source_t *filter = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if (filterSource)
+                filter = obs_source_get_ref(filterSource);
+        }
+        if (!filter)
+            return false;
+
+        const double dpr = displayWidget->devicePixelRatioF();
+        const double px = mouse->position().x() * dpr;
+        const double py = mouse->position().y() * dpr;
+        const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
+        const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
+        obs_source_t *source = obs_filter_get_target(filter);
+        const Rect r = source
+            ? fittedImageRect(obs_source_get_width(source), obs_source_get_height(source), dw, dh)
+            : Rect{};
+        const Corners corners = readCorners(filter);
+
+        double best = 17.0 * dpr * 17.0 * dpr;
+        int hit = -1;
+        for (int i = 0; i < 4; ++i) {
+            const double x = r.x + corners[i].x * r.w;
+            const double y = r.y + corners[i].y * r.h;
+            const double dx = x - px;
+            const double dy = y - py;
+            const double distance = dx * dx + dy * dy;
+            if (distance < best) {
+                best = distance;
+                hit = i;
+            }
+        }
+
+        if (source)
+            obs_source_release(source);
+        obs_source_release(filter);
+
+        if (hit >= 0) {
+            draggingCorner = hit;
+            displayWidget->grabMouse();
+            mouse->accept();
+            return true;
+        }
+        return false;
+    }
+
+    if (event->type() == QEvent::MouseMove && draggingCorner >= 0) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        obs_source_t *filter = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if (filterSource)
+                filter = obs_source_get_ref(filterSource);
+        }
+        if (!filter)
+            return true;
+
+        const double dpr = displayWidget->devicePixelRatioF();
+        const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
+        const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
+        obs_source_t *source = obs_filter_get_target(filter);
+        if (source) {
+            const Rect r = fittedImageRect(obs_source_get_width(source),
+                                           obs_source_get_height(source), dw, dh);
+            if (r.w > 0.0 && r.h > 0.0) {
+                Corners corners = readCorners(filter);
+                corners[draggingCorner].x = std::clamp(
+                    (mouse->position().x() * dpr - r.x) / r.w, 0.0, 1.0);
+                corners[draggingCorner].y = std::clamp(
+                    (mouse->position().y() * dpr - r.y) / r.h, 0.0, 1.0);
+                writeCorners(filter, corners);
+                if (displayWidget)
+                    displayWidget->update();
+            }
+            obs_source_release(source);
+        }
+        obs_source_release(filter);
+        mouse->accept();
+        return true;
+    }
+
+    if (event->type() == QEvent::MouseButtonRelease && draggingCorner >= 0) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::LeftButton) {
+            draggingCorner = -1;
+            if (displayWidget)
+                displayWidget->releaseMouse();
+            mouse->accept();
+            return true;
+        }
+    }
+
+    return QObject::eventFilter(watched, event);
 }
