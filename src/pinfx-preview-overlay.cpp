@@ -975,19 +975,25 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 }
                 candidate=visible;
                 const int next=(draggingEdge+1)%4;
-                // Edge handles move only along the screen-space normal
-                // (exactly 90 degrees to the selected edge).
+                // Default: move perpendicular to the edge. With Shift:
+                // move parallel to the edge. The modifier is checked live,
+                // so it can be pressed/released during an active drag.
                 const Vec2 edgeVector{
                     (visible[next].x-visible[draggingEdge].x)*r.w,
                     (visible[next].y-visible[draggingEdge].y)*r.h
                 };
                 const double edgeLength=std::hypot(edgeVector.x,edgeVector.y);
                 if (edgeLength>1.0e-8) {
-                    const double nx=-edgeVector.y/edgeLength;
-                    const double ny=edgeVector.x/edgeLength;
-                    const double distance=(rawDx*r.w)*nx+(rawDy*r.h)*ny;
-                    const double dx=nx*distance/r.w;
-                    const double dy=ny*distance/r.h;
+                    const double tx=edgeVector.x/edgeLength;
+                    const double ty=edgeVector.y/edgeLength;
+                    const bool alongEdge =
+                        (mouse->modifiers() & Qt::ShiftModifier) != 0;
+                    const double axisX=alongEdge ? tx : -ty;
+                    const double axisY=alongEdge ? ty : tx;
+                    const double distance=(rawDx*r.w)*axisX+
+                                          (rawDy*r.h)*axisY;
+                    const double dx=axisX*distance/r.w;
+                    const double dy=axisY*distance/r.h;
                     for (const int index : {draggingEdge,next}) {
                         candidate[index].x+=dx;
                         candidate[index].y+=dy;
