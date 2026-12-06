@@ -183,10 +183,10 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
     if (!sourceTex)
         return;
 
-    // 2x supersampling: rasterize the warped mesh at twice the output
-    // resolution, then downsample once. This smooths the transformed
-    // silhouette as well as the internal mesh edges.
-    constexpr uint32_t aaScale = 2;
+    // 4x supersampling: rasterize the warped mesh at four times the
+    // output width and height, then downsample with OBS' linear sampler.
+    // This gives the edge coverage substantially more subpixel samples.
+    constexpr uint32_t aaScale = 4;
     const uint32_t aaWidth = w * aaScale;
     const uint32_t aaHeight = h * aaScale;
     const enum gs_color_format aaFormat = gs_get_format_from_space(currentSpace);
