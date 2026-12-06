@@ -212,29 +212,39 @@ QWidget *activeFiltersWindowMatches(obs_source_t *source)
     if (!source)
         return nullptr;
 
-    QWidget *active = QApplication::activeWindow();
-    if (!active)
-        return nullptr;
-
-    const QString className = QString::fromLatin1(active->metaObject()->className());
-    if (className != QStringLiteral("OBSBasicFilters") || !active->isVisible())
-        return nullptr;
-
+    // Do not require the Filters dialog to remain the active window.
+    // The preview overlay is a separate native window; Windows may activate
+    // its owner (OBS main window) on the first mouse click even when the
+    // overlay has WS_EX_NOACTIVATE. The dialog remains visible and valid.
     const QString sourceName = QString::fromUtf8(obs_source_get_name(source));
-    const bool matches = active->windowTitle().contains(sourceName, Qt::CaseSensitive);
+    QWidget *match = nullptr;
+
+    for (QWidget *window : QApplication::topLevelWidgets()) {
+        if (!window || !window->isVisible())
+            continue;
+
+        const QString className =
+            QString::fromLatin1(window->metaObject()->className());
+        if (className != QStringLiteral("OBSBasicFilters"))
+            continue;
+
+        if (window->windowTitle().contains(sourceName, Qt::CaseSensitive)) {
+            match = window;
+            break;
+        }
+    }
 
     static QWidget *lastWindow = nullptr;
-    static bool lastMatches = false;
-    if (active != lastWindow || matches != lastMatches) {
+    if (match != lastWindow) {
         blog(LOG_INFO,
-             "[3d-pinfx] FILTERS WINDOW active=%s title='%s' source='%s' matches=%s",
-             active->isActiveWindow() ? "true" : "false",
-             active->windowTitle().toUtf8().constData(),
-             obs_source_get_name(source), matches ? "true" : "false");
-        lastWindow = active;
-        lastMatches = matches;
+             "[3d-pinfx] FILTERS WINDOW visible=%s active=%s title='%s' source='%s' matches=%s",
+             match ? "true" : "false",
+             match && match->isActiveWindow() ? "true" : "false",
+             match ? match->windowTitle().toUtf8().constData() : "(none)",
+             obs_source_get_name(source), match ? "true" : "false");
+        lastWindow = match;
     }
-    return active->isActiveWindow() && matches ? active : nullptr;
+    return match;
 }
 
 class DrawingOverlay final : public QWidget {
@@ -477,6 +487,17 @@ void PinFXPreviewOverlay::createOverlay()
             overlay->update();
     });
     overlay->hide();
+
+    // A native tool window owned by OBS must never activate OBS (or steal
+    // activation from the Filters dialog) when a corner handle is clicked.
+    // WS_EX_NOACTIVATE still allows the window to receive mouse messages.
+    const HWND overlayHwnd = reinterpret_cast<HWND>(overlay->winId());
+    const LONG_PTR exStyle = GetWindowLongPtr(overlayHwnd, GWL_EXSTYLE);
+    SetWindowLongPtr(overlayHwnd, GWL_EXSTYLE, exStyle | WS_EX_NOACTIVATE);
+    SetWindowPos(overlayHwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                 SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
     updateOverlayGeometry();
 
     blog(LOG_INFO,
