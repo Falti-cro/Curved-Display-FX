@@ -333,7 +333,7 @@ protected:
         painter.setPen(QPen(QColor(255, 235, 0, 250), kLineWidth));
         painter.setBrush(Qt::NoBrush);
 
-        const QRect area = rect();
+        const QRect area = canvasRect_;
         for (int i = 0; i < 4; ++i) {
             const QPoint a = pointInCanvas((*points_)[i], area);
             const QPoint b = pointInCanvas((*points_)[(i + 1) % 4], area);
@@ -364,7 +364,7 @@ protected:
         }
 
         const QPointF pos = event->position();
-        const QRect area = rect();
+        const QRect area = canvasRect_;
         int nearest = -1;
         double nearestDistance = double(kHandleRadius + 6) * (kHandleRadius + 6);
 
@@ -405,8 +405,10 @@ protected:
 
         const QPointF pos = event->position();
         (*points_)[dragging_] = QPointF(
-            std::clamp(pos.x() / std::max(1, width()), 0.0, 1.0),
-            std::clamp(pos.y() / std::max(1, height()), 0.0, 1.0));
+            std::clamp((pos.x() - canvasRect_.x()) /
+                           std::max(1, canvasRect_.width()), 0.0, 1.0),
+            std::clamp((pos.y() - canvasRect_.y()) /
+                           std::max(1, canvasRect_.height()), 0.0, 1.0));
         update();
         if (changed_)
             changed_();
@@ -434,7 +436,15 @@ protected:
         event->ignore();
     }
 
+public:
+    void setCanvasRect(const QRect &rect)
+    {
+        canvasRect_ = rect;
+        update();
+    }
+
 private:
+    QRect canvasRect_;
     std::array<QPointF, 4> *points_ = nullptr;
     std::function<void()> changed_;
     int dragging_ = -1;
@@ -603,9 +613,10 @@ void PinFXPreviewOverlay::updateOverlayGeometry()
         return;
 
     const QRect canvas = canvasRectFor(preview);
-    const QPoint globalTopLeft = preview->mapToGlobal(canvas.topLeft());
-    overlay->setGeometry(QRect(globalTopLeft, canvas.size()));
-    overlay->update();
+    const QPoint globalTopLeft = preview->mapToGlobal(QPoint(0, 0));
+    overlay->setGeometry(QRect(globalTopLeft, preview->size()));
+    auto *drawing = static_cast<DrawingOverlay *>(overlay.data());
+    drawing->setCanvasRect(canvas);
 }
 
 void PinFXPreviewOverlay::updateVisibility()
