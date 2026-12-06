@@ -313,8 +313,8 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                     gs_color(0xFFFFFFFF); gs_texcoord((float)u, (float)v, 0);
                     gs_vertex2f((float)(p.x * width), (float)(p.y * height));
                 };
-                emit(u0,v0,p00,w,h); emit(u1,v0,p10,w,h); emit(u1,v1,p11,w,h);
-                emit(u0,v0,p00,w,h); emit(u1,v1,p11,w,h); emit(u0,v1,p01,w,h);
+                emitVertex(u0,v0,p00,w,h); emitVertex(u1,v0,p10,w,h); emitVertex(u1,v1,p11,w,h);
+                emitVertex(u0,v0,p00,w,h); emitVertex(u1,v1,p11,w,h); emitVertex(u0,v1,p01,w,h);
             }
         }
         gs_render_stop(GS_TRIS);
