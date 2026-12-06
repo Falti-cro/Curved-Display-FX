@@ -84,10 +84,20 @@ bool isValidQuad(const Corners &q)
     return std::isfinite(signedArea) && signedArea > minCross*4.0;
 }
 
-Corners constrainCornerMove(const Corners &from, const Corners &candidate,
-                            int movedCorner)
+bool insideBounds(const Corners &q, double marginX, double marginY)
 {
-    if (isValidQuad(candidate))
+    for (const Corner &p : q) {
+        if (p.x < marginX || p.x > 1.0-marginX ||
+            p.y < marginY || p.y > 1.0-marginY)
+            return false;
+    }
+    return true;
+}
+
+Corners constrainCornerMove(const Corners &from, const Corners &candidate,
+                            int movedCorner, double marginX, double marginY)
+{
+    if (isValidQuad(candidate) && insideBounds(candidate,marginX,marginY))
         return candidate;
 
     double low=0.0, high=1.0;
@@ -99,7 +109,7 @@ Corners constrainCornerMove(const Corners &from, const Corners &candidate,
             (candidate[movedCorner].x-from[movedCorner].x)*t;
         test[movedCorner].y=from[movedCorner].y+
             (candidate[movedCorner].y-from[movedCorner].y)*t;
-        if (isValidQuad(test)) {
+        if (isValidQuad(test) && insideBounds(test,marginX,marginY)) {
             low=t;
             best=test;
         } else {
@@ -110,9 +120,9 @@ Corners constrainCornerMove(const Corners &from, const Corners &candidate,
 }
 
 Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
-                          int edge)
+                          int edge, double marginX, double marginY)
 {
-    if (isValidQuad(candidate))
+    if (isValidQuad(candidate) && insideBounds(candidate,marginX,marginY))
         return candidate;
 
     const int next=(edge+1)%4;
@@ -127,7 +137,7 @@ Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
             test[index].y=from[index].y+
                 (candidate[index].y-from[index].y)*t;
         }
-        if (isValidQuad(test)) {
+        if (isValidQuad(test) && insideBounds(test,marginX,marginY)) {
             low=t;
             best=test;
         } else {
@@ -455,8 +465,11 @@ void PinFXPreviewOverlay::tick()
 
         displayWidget = newWidget;
         displayWindow = display ? display->windowHandle() : nullptr;
-        if (displayWidget)
+        if (displayWidget) {
+            displayWidget->setMouseTracking(true);
+            displayWidget->setAttribute(Qt::WA_Hover, true);
             displayWidget->installEventFilter(this);
+        }
         if (displayWindow)
             displayWindow->installEventFilter(this);
     }
@@ -925,8 +938,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     maxY = std::max(maxY, startCorners[i].y);
                 }
             }
-            const double minDx = -minX, maxDx = 1.0 - maxX;
-            const double minDy = -minY, maxDy = 1.0 - maxY;
+            const double marginX = 7.5 * dpr / r.w;
+            const double marginY = 7.5 * dpr / r.h;
+            const double minDx = marginX - minX, maxDx = 1.0 - marginX - maxX;
+            const double minDy = marginY - minY, maxDy = 1.0 - marginY - maxY;
             dx = minDx <= maxDx ? std::clamp(dx, minDx, maxDx) : 0.0;
             dy = minDy <= maxDy ? std::clamp(dy, minDy, maxDy) : 0.0;
 
@@ -978,8 +993,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                         candidate[index].y+=dy;
                     }
                 }
+                const double marginX = 7.5 * dpr / r.w;
+                const double marginY = 7.5 * dpr / r.h;
                 const Corners limited=constrainEdgeMove(
-                    visible,candidate,draggingEdge);
+                    visible,candidate,draggingEdge,marginX,marginY);
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
                     src[i]=inner[i];
@@ -1018,13 +1035,18 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     visible[i]={p.x,p.y};
                 }
                 candidate=visible;
-                candidate[draggingCorner]={targetX,targetY};
+                const double marginX = 7.5 * dpr / r.w;
+                const double marginY = 7.5 * dpr / r.h;
+                candidate[draggingCorner]={
+                    std::clamp(targetX,marginX,1.0-marginX),
+                    std::clamp(targetY,marginY,1.0-marginY)
+                };
 
                 // Stop at the first degenerate/inverted triangle. The
                 // constraint interpolates only the dragged corner; it never
                 // adjusts any of the other three corners.
                 const Corners limited=constrainCornerMove(
-                    visible,candidate,draggingCorner);
+                    visible,candidate,draggingCorner,marginX,marginY);
 
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
