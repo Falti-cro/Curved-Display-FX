@@ -270,7 +270,7 @@ obs_source_info pinfx_filter_info={};
 }
 MODULE_EXPORT const char *obs_module_description(void){return "3D PinFX - perspective corner pin for OBS Studio";}
 bool obs_module_load(void){
-    pinfx_filter_info.id="3d_pinfx_filter";pinfx_filter_info.type=OBS_SOURCE_TYPE_FILTER;pinfx_filter_info.output_flags=OBS_SOURCE_VIDEO;
+    pinfx_filter_info.id="3d_pinfx_filter";pinfx_filter_info.type=OBS_SOURCE_TYPE_FILTER;pinfx_filter_info.output_flags=OBS_SOURCE_VIDEO|OBS_SOURCE_SRGB;
     pinfx_filter_info.get_name=pinfx_filter_name;pinfx_filter_info.create=pinfx_filter_create;pinfx_filter_info.destroy=pinfx_filter_destroy;
     pinfx_filter_info.get_properties=pinfx_filter_properties;pinfx_filter_info.get_defaults=pinfx_filter_defaults;
     pinfx_filter_info.update=pinfx_filter_update;pinfx_filter_info.video_render=pinfx_filter_video_render;pinfx_filter_info.video_tick=pinfx_filter_video_tick;pinfx_filter_info.filter_remove=pinfx_filter_remove;
