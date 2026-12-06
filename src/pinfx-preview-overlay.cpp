@@ -668,36 +668,46 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             Corners corners = readCorners(filter);
             const double targetX = std::clamp((mouse->position().x()*dpr-r.x)/r.w,0.0,1.0);
             const double targetY = std::clamp((mouse->position().y()*dpr-r.y)/r.h,0.0,1.0);
+            const double inset=(1.0-zoom)*0.5;
+            const Point inner[4]={
+                {inset,inset},{1.0-inset,inset},
+                {1.0-inset,1.0-inset},{inset,1.0-inset}
+            };
             const Point unit[4]={{0,0},{1,0},{1,1},{0,1}};
-            if (zoom >= 0.999999) {
-                corners[draggingCorner] = {targetX,targetY};
-            } else {
-                const double inset=(1.0-zoom)*0.5;
-                const Point inner[4]={
-                    {inset,inset},{1.0-inset,inset},
-                    {1.0-inset,1.0-inset},{inset,1.0-inset}
-                };
-                Point src[4],dst[4];
-                int n=0;
-                for(int i=0;i<4;++i) if(i!=draggingCorner) {
-                    src[n]=unit[i];
-                    dst[n]={corners[i].x,corners[i].y};
-                    ++n;
+            double currentHomography[8];
+            if (solveHomography(corners,currentHomography)) {
+                // Drag in visible-handle space. The three untouched handles
+                // remain exactly where they are, including at reduced zoom.
+                Corners visible{}, candidate{};
+                for (int i=0;i<4;++i) {
+                    const Point p=mapPoint(currentHomography,inner[i].x,inner[i].y);
+                    visible[i]={p.x,p.y};
                 }
-                src[3]=inner[draggingCorner];
-                dst[3]={targetX,targetY};
+                candidate=visible;
+                candidate[draggingCorner]={targetX,targetY};
+
+                // Stop at the first degenerate/inverted triangle. The
+                // constraint interpolates only the dragged corner; it never
+                // adjusts any of the other three corners.
+                const Corners limited=constrainCornerMove(
+                    visible,candidate,draggingCorner);
+
+                Point src[4],dst[4];
+                for (int i=0;i<4;++i) {
+                    src[i]=inner[i];
+                    dst[i]={limited[i].x,limited[i].y};
+                }
+
                 double adjusted[8];
-                if(solveHomographyFromPoints(src,dst,adjusted)) {
-                    const Point moved=mapPoint(adjusted,unit[draggingCorner].x,unit[draggingCorner].y);
-                    corners[draggingCorner]={std::clamp(moved.x,0.0,1.0),
-                                             std::clamp(moved.y,0.0,1.0)};
+                if (solveHomographyFromPoints(src,dst,adjusted)) {
+                    Corners updated=corners;
+                    for (int i=0;i<4;++i) {
+                        const Point p=mapPoint(adjusted,unit[i].x,unit[i].y);
+                        updated[i]={p.x,p.y};
+                    }
+                    writeCorners(filter,updated);
                 }
             }
-            // Reject folds and self-intersections. The clamp permits the
-            // corner to approach a triangular limit but never cross it.
-            corners = constrainCornerMove(readCorners(filter), corners,
-                                          draggingCorner);
-            writeCorners(filter, corners);
             if (displayWidget)
                 displayWidget->update();
         }
