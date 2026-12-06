@@ -189,8 +189,49 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
     gs_enable_framebuffer_srgb(true);
     gs_effect_set_texture_srgb(gs_effect_get_param_by_name(effect, "image"), tex);
     gs_effect_set_float(gs_effect_get_param_by_name(effect, "multiplier"), multiplier);
-    while (gs_effect_loop(effect, technique))
-        gs_draw_sprite(tex, 0, w, h);
+
+    // Warp the complete zoomed texture onto the four Corner Pin points.
+    // Zoom's transparent margins are part of the texture and follow the same
+    // projective transform, so the visible image edges remain correctly inset.
+    double homography[8];
+    const bool validHomography = solveHomography(c->corners, homography);
+    constexpr int subdivisions = 32;
+
+    while (gs_effect_loop(effect, technique)) {
+        if (!validHomography) {
+            gs_draw_sprite(tex, 0, w, h);
+            continue;
+        }
+
+        gs_render_start(true);
+        for (int y = 0; y < subdivisions; ++y) {
+            const double v0 = (double)y / subdivisions;
+            const double v1 = (double)(y + 1) / subdivisions;
+            for (int x = 0; x < subdivisions; ++x) {
+                const double u0 = (double)x / subdivisions;
+                const double u1 = (double)(x + 1) / subdivisions;
+                const Point p00 = mapPoint(homography, u0, v0);
+                const Point p10 = mapPoint(homography, u1, v0);
+                const Point p11 = mapPoint(homography, u1, v1);
+                const Point p01 = mapPoint(homography, u0, v1);
+
+                gs_texcoord((float)u0, (float)v0, 0);
+                gs_vertex2f((float)(p00.x * w), (float)(p00.y * h));
+                gs_texcoord((float)u1, (float)v0, 0);
+                gs_vertex2f((float)(p10.x * w), (float)(p10.y * h));
+                gs_texcoord((float)u1, (float)v1, 0);
+                gs_vertex2f((float)(p11.x * w), (float)(p11.y * h));
+
+                gs_texcoord((float)u0, (float)v0, 0);
+                gs_vertex2f((float)(p00.x * w), (float)(p00.y * h));
+                gs_texcoord((float)u1, (float)v1, 0);
+                gs_vertex2f((float)(p11.x * w), (float)(p11.y * h));
+                gs_texcoord((float)u0, (float)v1, 0);
+                gs_vertex2f((float)(p01.x * w), (float)(p01.y * h));
+            }
+        }
+        gs_render_stop(GS_TRIS);
+    }
     gs_enable_framebuffer_srgb(previous);
     gs_blend_state_pop();
 }
