@@ -233,7 +233,7 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     constexpr int divisions=32;
     uint64_t passes=0;
     while(gs_effect_loop(effect,technique)){
-        passes++;gs_render_start(false);
+        passes++;gs_render_start(true);
         for(int y=0;y<divisions;y++)for(int x=0;x<divisions;x++){
             const double u0=(double)x/divisions,u1=(double)(x+1)/divisions;
             const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
