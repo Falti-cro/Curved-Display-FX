@@ -35,17 +35,15 @@ void pinfx_filter_destroy(void *data)
 void pinfx_filter_video_render(void *data, gs_effect_t *effect)
 {
     auto *filter = static_cast<PinFXFilter *>(data);
-    obs_source_t *target = obs_filter_get_target(filter->source);
-    if (!target)
-        return;
+    (void)effect; // OBS no longer uses the video_render effect parameter.
 
     if (!obs_source_process_filter_begin(filter->source, GS_RGBA,
                                          OBS_ALLOW_DIRECT_RENDERING))
         return;
 
-    obs_source_process_filter_end(filter->source, effect,
-                                  obs_source_get_base_width(target),
-                                  obs_source_get_base_height(target));
+    obs_source_process_filter_end(filter->source,
+                                  obs_get_base_effect(OBS_EFFECT_DEFAULT),
+                                  0, 0);
 }
 
 obs_source_info pinfx_filter_info = {};
