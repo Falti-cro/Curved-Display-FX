@@ -718,13 +718,41 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             double dx = currentX - dragStartX;
             double dy = currentY - dragStartY;
 
-            double minX = dragStartCorners[0], maxX = dragStartCorners[0];
-            double minY = dragStartCorners[1], maxY = dragStartCorners[1];
-            for (int i = 1; i < 4; ++i) {
-                minX = std::min(minX, dragStartCorners[i * 2]);
-                maxX = std::max(maxX, dragStartCorners[i * 2]);
-                minY = std::min(minY, dragStartCorners[i * 2 + 1]);
-                maxY = std::max(maxY, dragStartCorners[i * 2 + 1]);
+            // Constrain the translated quad by its visible, zoomed bounds.
+            // The stored corners describe the full source quad; at reduced
+            // zoom the displayed image occupies only the inset homography.
+            Corners startCorners{};
+            for (int i = 0; i < 4; ++i) {
+                startCorners[i] = {dragStartCorners[i * 2],
+                                   dragStartCorners[i * 2 + 1]};
+            }
+
+            double minX = startCorners[0].x, maxX = startCorners[0].x;
+            double minY = startCorners[0].y, maxY = startCorners[0].y;
+            double startHomography[8];
+            if (solveHomography(startCorners, startHomography)) {
+                const double inset = (1.0 - zoom) * 0.5;
+                const Point visible[4] = {
+                    mapPoint(startHomography, inset, inset),
+                    mapPoint(startHomography, 1.0 - inset, inset),
+                    mapPoint(startHomography, 1.0 - inset, 1.0 - inset),
+                    mapPoint(startHomography, inset, 1.0 - inset)
+                };
+                minX = maxX = visible[0].x;
+                minY = maxY = visible[0].y;
+                for (int i = 1; i < 4; ++i) {
+                    minX = std::min(minX, visible[i].x);
+                    maxX = std::max(maxX, visible[i].x);
+                    minY = std::min(minY, visible[i].y);
+                    maxY = std::max(maxY, visible[i].y);
+                }
+            } else {
+                for (int i = 1; i < 4; ++i) {
+                    minX = std::min(minX, startCorners[i].x);
+                    maxX = std::max(maxX, startCorners[i].x);
+                    minY = std::min(minY, startCorners[i].y);
+                    maxY = std::max(maxY, startCorners[i].y);
+                }
             }
             const double minDx = -minX, maxDx = 1.0 - maxX;
             const double minDy = -minY, maxDy = 1.0 - maxY;
