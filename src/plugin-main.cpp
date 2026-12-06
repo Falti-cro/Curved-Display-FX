@@ -1,6 +1,8 @@
 #include <obs-module.h>
 #include <obs.h>
-#include <obs-source.h>\n\n#include <QApplication>
+#include <obs-source.h>
+
+#include <QApplication>
 
 #include "pinfx-preview-overlay.hpp"
 
@@ -69,7 +71,7 @@ bool obs_module_load(void)
     blog(LOG_INFO, "[3d-pinfx] Filter registered (build %s)",
          PLUGIN_BUILD_VERSION);
 
-    previewOverlay = new PinFXPreviewOverlay(qApp);
+    previewOverlay = new PinFXPreviewOverlay(QApplication::instance());
     previewOverlay->start();
 
     return true;
