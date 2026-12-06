@@ -32,14 +32,10 @@ const char *pinfx_filter_name(void *)
     return "3D PinFX";
 }
 
-// OBS calls this on the Qt/UI side only indirectly: the queued callback keeps
-// all overlay/controller access on the UI thread. The retained source reference
-// remains valid until the queued callback has finished.
 void queue_overlay_target(obs_source_t *parent, bool enabled, bool clear)
 {
     obs_source_t *parentRef = parent ? obs_source_get_ref(parent) : nullptr;
     QCoreApplication *app = QCoreApplication::instance();
-
     if (!app) {
         if (parentRef)
             obs_source_release(parentRef);
@@ -47,19 +43,16 @@ void queue_overlay_target(obs_source_t *parent, bool enabled, bool clear)
     }
 
     const bool queued = QMetaObject::invokeMethod(
-        app,
-        [parentRef, enabled, clear]() {
+        app, [parentRef, enabled, clear]() {
             if (previewOverlay && parentRef) {
                 if (clear)
                     previewOverlay->clearEditTarget(parentRef);
                 else
                     previewOverlay->setEditTarget(parentRef, enabled);
             }
-
             if (parentRef)
                 obs_source_release(parentRef);
-        },
-        Qt::QueuedConnection);
+        }, Qt::QueuedConnection);
 
     if (!queued && parentRef)
         obs_source_release(parentRef);
@@ -70,35 +63,19 @@ void *pinfx_filter_create(obs_data_t *settings, obs_source_t *source)
     auto *filter = new PinFXFilter;
     filter->filterSource = obs_source_get_ref(source);
     filter->editMode.store(obs_data_get_bool(settings, "edit_mode"));
-
-    blog(LOG_INFO,
-         "[3d-pinfx] FILTER CREATE filter='%s' ptr=%p edit_mode=%s",
-         obs_source_get_name(source), source,
-         filter->editMode.load() ? "true" : "false");
-
     return filter;
 }
 
 void pinfx_filter_destroy(void *data)
 {
     auto *filter = static_cast<PinFXFilter *>(data);
-
-    blog(LOG_INFO, "[3d-pinfx] FILTER DESTROY filter='%s' ptr=%p",
-         filter->filterSource ? obs_source_get_name(filter->filterSource) : "(null)",
-         filter->filterSource);
-
     if (filter->filterSource)
         obs_source_release(filter->filterSource);
-
     delete filter;
 }
 
 void pinfx_filter_remove(void *, obs_source_t *parent)
 {
-    blog(LOG_INFO,
-         "[3d-pinfx] FILTER REMOVE parent='%s' ptr=%p",
-         parent ? obs_source_get_name(parent) : "(null)", parent);
-
     if (parent)
         queue_overlay_target(parent, false, true);
 }
@@ -106,13 +83,23 @@ void pinfx_filter_remove(void *, obs_source_t *parent)
 obs_properties_t *pinfx_filter_properties(void *)
 {
     obs_properties_t *properties = obs_properties_create();
-    obs_properties_add_bool(properties, "edit_mode", "Edit Mode");
+    obs_properties_add_bool(properties, "edit_mode", "Edit Corner Pin");
+    obs_properties_add_float_slider(properties, "zoom", "Zoom", 0.1, 4.0, 0.01);
     return properties;
 }
 
 void pinfx_filter_defaults(obs_data_t *settings)
 {
     obs_data_set_default_bool(settings, "edit_mode", false);
+    obs_data_set_default_double(settings, "zoom", 1.0);
+    obs_data_set_default_double(settings, "corner_tl_x", 0.0);
+    obs_data_set_default_double(settings, "corner_tl_y", 0.0);
+    obs_data_set_default_double(settings, "corner_tr_x", 1.0);
+    obs_data_set_default_double(settings, "corner_tr_y", 0.0);
+    obs_data_set_default_double(settings, "corner_br_x", 1.0);
+    obs_data_set_default_double(settings, "corner_br_y", 1.0);
+    obs_data_set_default_double(settings, "corner_bl_x", 0.0);
+    obs_data_set_default_double(settings, "corner_bl_y", 1.0);
 }
 
 void pinfx_filter_update(void *data, obs_data_t *settings)
@@ -120,36 +107,21 @@ void pinfx_filter_update(void *data, obs_data_t *settings)
     auto *filter = static_cast<PinFXFilter *>(data);
     const bool edit = obs_data_get_bool(settings, "edit_mode");
     filter->editMode.store(edit);
-
-    blog(LOG_INFO,
-         "[3d-pinfx] FILTER UPDATE filter='%s' ptr=%p edit_mode=%s",
-         filter->filterSource ? obs_source_get_name(filter->filterSource) : "(null)",
-         filter->filterSource, edit ? "true" : "false");
 }
 
 void pinfx_filter_video_render(void *data, gs_effect_t *effect)
 {
     auto *filter = static_cast<PinFXFilter *>(data);
     (void)effect;
-
-    // OBS 28 guarantees obs_filter_get_parent() during video_render.
-    // The create/update callback's source parameter is the filter itself.
     obs_source_t *parent = obs_filter_get_parent(filter->filterSource);
     const bool edit = filter->editMode.load();
 
     if (parent) {
-        const obs_source_t *previousParent =
-            filter->lastParent.exchange(parent);
+        const obs_source_t *previousParent = filter->lastParent.exchange(parent);
         const bool previousEdit = filter->lastEditMode.exchange(edit);
         const bool hadState = filter->stateSent.exchange(true);
-
-        if (!hadState || previousParent != parent || previousEdit != edit) {
-            blog(LOG_INFO,
-                 "[3d-pinfx] FILTER PARENT filter='%s' ptr=%p parent='%s' ptr=%p edit_mode=%s",
-                 obs_source_get_name(filter->filterSource), filter->filterSource,
-                 obs_source_get_name(parent), parent, edit ? "true" : "false");
+        if (!hadState || previousParent != parent || previousEdit != edit)
             queue_overlay_target(parent, edit, false);
-        }
     }
 
     if (!obs_source_process_filter_begin(
