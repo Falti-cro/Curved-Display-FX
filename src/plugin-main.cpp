@@ -244,33 +244,72 @@ bool pinfx_clip_line(PinFXPoint a, PinFXPoint b, double width, double height,
 void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t height)
 {
     double h[8];
-    if (!solveHomography(c->corners,h)) return;
-    const PinFXPoint sourceA[4]={{-20000.0,0.0},{1.0,-20000.0},
-                                  {-20000.0,1.0},{0.0,-20000.0}};
-    const PinFXPoint sourceB[4]={{20000.0,0.0},{1.0,20000.0},
-                                  {20000.0,1.0},{0.0,20000.0}};
-    const double thickness=std::max(1.0,std::min(width,height)/900.0);
-    gs_effect_t *solid=obs_get_base_effect(OBS_EFFECT_SOLID);
-    gs_eparam_t *colorParam=solid?gs_effect_get_param_by_name(solid,"color"):nullptr;
-    if(!solid||!colorParam) return;
+    if (!solveHomography(c->corners, h))
+        return;
+
+    // Project the four true source corners. Extend each resulting edge as a
+    // straight line in output space; do not extrapolate the homography beyond
+    // its vanishing line, which can send the endpoints to infinity.
+    const Point q[4] = {
+        mapPoint(h, 0.0, 0.0), mapPoint(h, 1.0, 0.0),
+        mapPoint(h, 1.0, 1.0), mapPoint(h, 0.0, 1.0)
+    };
+
+    const double thickness = std::max(2.0, std::min(width, height) / 700.0);
+    gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+    if (!solid)
+        return;
+    gs_eparam_t *colorParam = gs_effect_get_param_by_name(solid, "color");
+    if (!colorParam)
+        return;
+
     struct vec4 color;
-    vec4_set(&color,0.10f,0.82f,1.0f,0.88f);
-    gs_effect_set_vec4(colorParam,&color);
-    while(gs_effect_loop(solid,"Solid")) {
+    vec4_set(&color, 0.10f, 0.82f, 1.0f, 1.0f);
+    gs_effect_set_vec4(colorParam, &color);
+
+    while (gs_effect_loop(solid, "Solid")) {
         gs_render_start(true);
-        for(int i=0;i<4;++i) {
-            const Point pa=mapPoint(h,sourceA[i].x,sourceA[i].y);
-            const Point pb=mapPoint(h,sourceB[i].x,sourceB[i].y);
-            PinFXPoint a{pa.x*width,pa.y*height}, b{pb.x*width,pb.y*height}, ca{},cb{};
-            if(!std::isfinite(a.x)||!std::isfinite(a.y)||!std::isfinite(b.x)||!std::isfinite(b.y)) continue;
-            if(!pinfx_clip_line(a,b,width,height,ca,cb)) continue;
-            const double dx=cb.x-ca.x,dy=cb.y-ca.y,len=std::hypot(dx,dy);
-            if(len<0.001) continue;
-            const double nx=-dy/len*thickness*0.5,ny=dx/len*thickness*0.5;
-            const PinFXPoint p0{ca.x+nx,ca.y+ny},p1{cb.x+nx,cb.y+ny};
-            const PinFXPoint p2{cb.x-nx,cb.y-ny},p3{ca.x-nx,ca.y-ny};
-            gs_vertex2f((float)p0.x,(float)p0.y); gs_vertex2f((float)p1.x,(float)p1.y); gs_vertex2f((float)p2.x,(float)p2.y);
-            gs_vertex2f((float)p0.x,(float)p0.y); gs_vertex2f((float)p2.x,(float)p2.y); gs_vertex2f((float)p3.x,(float)p3.y);
+        for (int i = 0; i < 4; ++i) {
+            const Point p0 = q[i];
+            const Point p1 = q[(i + 1) % 4];
+            if (!std::isfinite(p0.x) || !std::isfinite(p0.y) ||
+                !std::isfinite(p1.x) || !std::isfinite(p1.y))
+                continue;
+
+            const double x0 = p0.x * width;
+            const double y0 = p0.y * height;
+            const double dx = (p1.x - p0.x) * width;
+            const double dy = (p1.y - p0.y) * height;
+            const double len = std::hypot(dx, dy);
+            if (!std::isfinite(len) || len < 0.001)
+                continue;
+
+            const double ux = dx / len;
+            const double uy = dy / len;
+            const double extent = 50000.0;
+            PinFXPoint a{x0 - ux * extent, y0 - uy * extent};
+            PinFXPoint b{x0 + dx + ux * extent, y0 + dy + uy * extent};
+            PinFXPoint ca{}, cb{};
+            if (!pinfx_clip_line(a, b, (double)width, (double)height, ca, cb))
+                continue;
+
+            const double lx = cb.x - ca.x;
+            const double ly = cb.y - ca.y;
+            const double lineLen = std::hypot(lx, ly);
+            if (lineLen < 0.001)
+                continue;
+            const double nx = -ly / lineLen * thickness * 0.5;
+            const double ny =  lx / lineLen * thickness * 0.5;
+            const PinFXPoint v0{ca.x + nx, ca.y + ny};
+            const PinFXPoint v1{cb.x + nx, cb.y + ny};
+            const PinFXPoint v2{cb.x - nx, cb.y - ny};
+            const PinFXPoint v3{ca.x - nx, ca.y - ny};
+            gs_vertex2f((float)v0.x, (float)v0.y);
+            gs_vertex2f((float)v1.x, (float)v1.y);
+            gs_vertex2f((float)v2.x, (float)v2.y);
+            gs_vertex2f((float)v0.x, (float)v0.y);
+            gs_vertex2f((float)v2.x, (float)v2.y);
+            gs_vertex2f((float)v3.x, (float)v3.y);
         }
         gs_render_stop(GS_TRIS);
     }
