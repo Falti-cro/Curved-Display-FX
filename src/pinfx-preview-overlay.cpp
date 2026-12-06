@@ -12,7 +12,7 @@
 #include <array>
 
 namespace {
-constexpr int kHandleRadius = 9;
+constexpr int kHandleRadius = 6;
 constexpr int kHitRadius = 18;
 constexpr int kScanIntervalMs = 500;
 
@@ -51,17 +51,17 @@ public:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        QPen linePen(QColor(0, 220, 255, 220), 2.0);
+        QPen linePen(QColor(255, 235, 0, 245), 2.0);
         painter.setPen(linePen);
         for (int i = 0; i < 4; ++i)
             painter.drawLine(pointPixel(i), pointPixel((i + 1) % 4));
 
         for (int i = 0; i < 4; ++i) {
             const QPoint p = pointPixel(i);
-            painter.setPen(QPen(Qt::white, 2));
-            painter.setBrush(QColor(0, 170, 230, 230));
+            painter.setPen(QPen(QColor(40, 35, 0), 2));
+            painter.setBrush(QColor(255, 235, 0, 255));
             painter.drawEllipse(p, kHandleRadius, kHandleRadius);
-            painter.setPen(Qt::white);
+            painter.setPen(QColor(40, 35, 0));
             painter.drawText(QRect(p.x() - 15, p.y() - 31, 30, 20),
                              Qt::AlignCenter, QString::number(i + 1));
         }
