@@ -1,6 +1,6 @@
 #include <obs-module.h>
 #include <obs.h>
-#include <obs-source.h>
+#include <obs-source.h>\n\n#include <QApplication>
 
 #include "pinfx-preview-overlay.hpp"
 

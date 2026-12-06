@@ -1,6 +1,6 @@
 #include "pinfx-preview-overlay.hpp"
 
-#include <QApplication>
+#include <obs-module.h>\n\n#include <QApplication>\n#include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QRegion>

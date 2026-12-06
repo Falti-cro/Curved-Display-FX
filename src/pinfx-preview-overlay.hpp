@@ -17,6 +17,7 @@ public:
 
 private:
     void findPreview();
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
     QTimer scanTimer;
     QPointer<QWidget> preview;
