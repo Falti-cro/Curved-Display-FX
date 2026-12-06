@@ -3,68 +3,93 @@
 #include <obs-module.h>
 
 #include <QApplication>
-#include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QRegion>
 #include <QWidget>
 #include <algorithm>
 #include <array>
+#include <functional>
 
 namespace {
-constexpr int kHandleRadius = 6;
-constexpr int kHitRadius = 18;
+constexpr int kHandleRadius = 8;
+constexpr int kHandleWidgetSize = 36;
 constexpr int kScanIntervalMs = 500;
+using CornerPoints = std::array<QPointF, 4>;
 
 QString pointText(const QPointF &p)
 {
     return QStringLiteral("(%1, %2)").arg(p.x(), 0, 'f', 3).arg(p.y(), 0, 'f', 3);
 }
+
+QPoint pointPixel(const CornerPoints &points, int index, const QWidget *canvas)
+{
+    return QPoint(qRound(points[index].x() * canvas->width()),
+                  qRound(points[index].y() * canvas->height()));
 }
 
 class PinFXOverlayWidget final : public QWidget {
 public:
-    explicit PinFXOverlayWidget(QWidget *parent)
-        : QWidget(parent)
+    explicit PinFXOverlayWidget(QWidget *parent, CornerPoints *cornerPoints)
+        : QWidget(parent), points(cornerPoints)
     {
-        setObjectName(QStringLiteral("PinFXCornerOverlay"));
+        setObjectName(QStringLiteral("PinFXDrawingOverlay"));
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_NoSystemBackground);
-        setMouseTracking(true);
-
-        points = {QPointF(0.0, 0.0), QPointF(1.0, 0.0),
-                  QPointF(1.0, 1.0), QPointF(0.0, 1.0)};
-        updateHitMask();
-        blog(LOG_INFO, "[3d-pinfx] Overlay widget created; parent=%p size=%dx%d",
-             static_cast<void *>(parent), width(), height());
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        pointsValue = {QPointF(0.01, 0.01), QPointF(0.99, 0.01),
+                       QPointF(0.99, 0.99), QPointF(0.01, 0.99)};
     }
 
-    void resizeEvent(QResizeEvent *event) override
+    void paintEvent(QPaintEvent *) override
     {
-        QWidget::resizeEvent(event);
-        updateHitMask();
-        blog(LOG_INFO, "[3d-pinfx] Preview overlay resized: %dx%d",
-             width(), height());
+        if (!points)
+            return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(255, 235, 0, 250), 3.0));
+        for (int i = 0; i < 4; ++i)
+            painter.drawLine(pointPixel(*points, i, this),
+                             pointPixel(*points, (i + 1) % 4, this));
+    }
+
+private:
+    CornerPoints pointsValue{};
+    CornerPoints *points = nullptr;
+};
+
+class PinFXCornerHandle final : public QWidget {
+public:
+    PinFXCornerHandle(QWidget *parent, CornerPoints *cornerPoints,
+                      QWidget *canvas, int corner, std::function<void()> changed)
+        : QWidget(parent), points(cornerPoints), preview(canvas),
+          index(corner), onChanged(std::move(changed))
+    {
+        setFixedSize(kHandleWidgetSize, kHandleWidgetSize);
+        setAttribute(Qt::WA_TranslucentBackground);
+        setMouseTracking(true);
+        setCursor(Qt::SizeAllCursor);
+        setObjectName(QStringLiteral("PinFXCornerHandle%1").arg(index + 1));
+        updateCircleMask();
+        updatePosition();
+    }
+
+    void updatePosition()
+    {
+        if (!points || !preview)
+            return;
+        const QPoint center = pointPixel(*points, index, preview);
+        move(center.x() - width() / 2, center.y() - height() / 2);
+        raise();
     }
 
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        QPen linePen(QColor(255, 235, 0, 245), 2.0);
-        painter.setPen(linePen);
-        for (int i = 0; i < 4; ++i)
-            painter.drawLine(pointPixel(i), pointPixel((i + 1) % 4));
-
-        for (int i = 0; i < 4; ++i) {
-            const QPoint p = pointPixel(i);
-            painter.setPen(QPen(QColor(40, 35, 0), 2));
-            painter.setBrush(QColor(255, 235, 0, 255));
-            painter.drawEllipse(p, kHandleRadius, kHandleRadius);
-            painter.setPen(QColor(40, 35, 0));
-            painter.drawText(QRect(p.x() - 15, p.y() - 31, 30, 20),
-                             Qt::AlignCenter, QString::number(i + 1));
-        }
+        painter.setPen(QPen(QColor(55, 45, 0), 2));
+        painter.setBrush(QColor(255, 235, 0, 255));
+        painter.drawEllipse(rect().adjusted(2, 2, -2, -2));
     }
 
     void mousePressEvent(QMouseEvent *event) override
@@ -73,28 +98,25 @@ public:
             event->ignore();
             return;
         }
-        activePoint = hitTest(event->position().toPoint());
-        if (activePoint < 0) {
-            event->ignore();
-            return;
-        }
         dragging = true;
+        dragOffset = event->position().toPoint() - rect().center();
+        grabMouse();
         blog(LOG_INFO, "[3d-pinfx] Corner %d drag start at %s",
-             activePoint + 1, qPrintable(pointText(points[activePoint])));
+             index + 1, qPrintable(pointText((*points)[index])));
         event->accept();
     }
 
     void mouseMoveEvent(QMouseEvent *event) override
     {
-        if (!dragging || activePoint < 0)
+        if (!dragging || !points || !preview)
             return;
-
-        const QPoint p = event->position().toPoint();
-        points[activePoint] = QPointF(
-            std::clamp(double(p.x()) / std::max(1, width()), 0.0, 1.0),
-            std::clamp(double(p.y()) / std::max(1, height()), 0.0, 1.0));
-        updateHitMask();
-        update();
+        const QPoint local = mapTo(preview, event->position().toPoint() - dragOffset);
+        (*points)[index] = QPointF(
+            std::clamp(double(local.x()) / std::max(1, preview->width()), 0.01, 0.99),
+            std::clamp(double(local.y()) / std::max(1, preview->height()), 0.01, 0.99));
+        updatePosition();
+        if (onChanged)
+            onChanged();
         event->accept();
     }
 
@@ -102,43 +124,29 @@ public:
     {
         if (!dragging || event->button() != Qt::LeftButton)
             return;
-        blog(LOG_INFO, "[3d-pinfx] Corner %d drag end at %s",
-             activePoint + 1, qPrintable(pointText(points[activePoint])));
         dragging = false;
-        activePoint = -1;
+        releaseMouse();
+        blog(LOG_INFO, "[3d-pinfx] Corner %d drag end at %s",
+             index + 1, qPrintable(pointText((*points)[index])));
         event->accept();
     }
 
 private:
-    QPoint pointPixel(int index) const
+    void updateCircleMask()
     {
-        return QPoint(qRound(points[index].x() * width()),
-                      qRound(points[index].y() * height()));
+        QRegion circle;
+        circle += QRegion(rect(), QRegion::Ellipse);
+        setMask(circle);
     }
 
-    int hitTest(const QPoint &p) const
-    {
-        for (int i = 0; i < 4; ++i) {
-            if (QLineF(p, pointPixel(i)).length() <= kHitRadius)
-                return i;
-        }
-        return -1;
-    }
-
-    void updateHitMask()
-    {
-        QRegion hitRegion;
-        for (int i = 0; i < 4; ++i)
-            hitRegion += QRegion(pointPixel(i).x() - kHitRadius,
-                                 pointPixel(i).y() - kHitRadius,
-                                 kHitRadius * 2 + 1, kHitRadius * 2 + 1);
-        setMask(hitRegion);
-    }
-
-    std::array<QPointF, 4> points;
-    int activePoint = -1;
+    CornerPoints *points = nullptr;
+    QPointer<QWidget> preview;
+    int index = 0;
     bool dragging = false;
+    QPoint dragOffset;
+    std::function<void()> onChanged;
 };
+} // namespace
 
 PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
     : QObject(parent)
@@ -151,6 +159,11 @@ PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
 PinFXPreviewOverlay::~PinFXPreviewOverlay()
 {
     scanTimer.stop();
+    for (auto &handle : handles) {
+        if (handle)
+            delete handle.data();
+    }
+    handles.clear();
     if (overlay)
         delete overlay.data();
     blog(LOG_INFO, "[3d-pinfx] Preview overlay controller stopped");
@@ -164,15 +177,27 @@ void PinFXPreviewOverlay::start()
         scanTimer.start();
 }
 
+void PinFXPreviewOverlay::updateOverlayGeometry()
+{
+    if (!preview || !overlay)
+        return;
+    overlay->setGeometry(preview->rect());
+    overlay->raise();
+    for (auto &handle : handles) {
+        if (handle)
+            handle->raise();
+    }
+}
+
 bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == preview && event->type() == QEvent::Resize && overlay) {
-        overlay->setGeometry(preview->rect());
-        overlay->raise();
-        blog(LOG_INFO, "[3d-pinfx] Preview resized: %dx%d",
-             preview->width(), preview->height());
+    if (watched == preview &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Show ||
+         event->type() == QEvent::Move)) {
+        updateOverlayGeometry();
+        blog(LOG_INFO, "[3d-pinfx] Preview geometry updated: %dx%d visible=%d",
+             preview->width(), preview->height(), preview->isVisible());
     }
-
     return QObject::eventFilter(watched, event);
 }
 
@@ -189,24 +214,48 @@ void PinFXPreviewOverlay::findPreview()
                 QStringLiteral("OBSBasicPreview"))
                 continue;
 
+            if (!widget->isVisible() || widget->width() <= 100 ||
+                widget->height() <= 100)
+                continue;
+
             preview = widget;
             widget->installEventFilter(this);
-            overlay = new PinFXOverlayWidget(widget);
+
+            static CornerPoints points = {
+                QPointF(0.01, 0.01), QPointF(0.99, 0.01),
+                QPointF(0.99, 0.99), QPointF(0.01, 0.99)
+            };
+
+            overlay = new PinFXOverlayWidget(widget, &points);
             overlay->setGeometry(widget->rect());
             overlay->show();
             overlay->raise();
-            scanTimer.stop();
 
+            for (int i = 0; i < 4; ++i) {
+                auto *handle = new PinFXCornerHandle(
+                    widget, &points, widget, i,
+                    [this]() {
+                        if (overlay)
+                            overlay->update();
+                        for (auto &item : handles) {
+                            if (item)
+                                static_cast<PinFXCornerHandle *>(item.data())->updatePosition();
+                        }
+                    });
+                handles.append(handle);
+                handle->show();
+                handle->raise();
+            }
+
+            scanTimer.stop();
             blog(LOG_INFO,
-                 "[3d-pinfx] OBS preview found: widget=%p parent=%p size=%dx%d visible=%d; overlay attached",
-                 static_cast<void *>(widget),
-                 static_cast<void *>(widget->parentWidget()),
-                 widget->width(), widget->height(), widget->isVisible());
+                 "[3d-pinfx] Visible OBS preview found: widget=%p size=%dx%d; yellow drawing overlay and 4 independent handles attached",
+                 static_cast<void *>(widget), widget->width(), widget->height());
             return;
         }
     }
 
     if (scanCount == 1 || scanCount % 10 == 0)
-        blog(LOG_INFO, "[3d-pinfx] OBSBasicPreview not found yet (scan %u)",
+        blog(LOG_INFO, "[3d-pinfx] Visible OBSBasicPreview not found yet (scan %u)",
              scanCount);
 }
