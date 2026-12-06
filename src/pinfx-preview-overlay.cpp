@@ -209,7 +209,7 @@ bool filterIsEnabled(obs_source_t *source)
     return valid;
 }
 
-bool activeFiltersWindowMatches(obs_source_t *source)
+QWidget *activeFiltersWindowMatches(obs_source_t *source)
 {
     if (!source)
         return false;
