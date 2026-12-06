@@ -182,9 +182,9 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     const double zoom=std::clamp((double)c->zoom,0.1,1.0);
     // Render into a full-size transparent texture, shrinking the source around
     // the canvas center before applying the corner-pin homography.
-    gs_matrix_translate3f((float)w*0.5f,(float)h*0.5f,0.0f);
-    gs_matrix_scale3f((float)zoom,(float)zoom,1.0f);
     gs_matrix_translate3f(-(float)w*0.5f,-(float)h*0.5f,0.0f);
+    gs_matrix_scale3f((float)zoom,(float)zoom,1.0f);
+    gs_matrix_translate3f((float)w*0.5f,(float)h*0.5f,0.0f);
     const uint32_t targetFlags=obs_source_get_output_flags(target);
     const bool customDraw=(targetFlags&OBS_SOURCE_CUSTOM_DRAW)!=0;
     const bool asyncSource=(targetFlags&OBS_SOURCE_ASYNC)!=0;
