@@ -43,7 +43,6 @@ private:
     obs_source_t *guideSource = nullptr;
     obs_scene_t *guideScene = nullptr;
     obs_display_t *displayHandle = nullptr;
-    gs_texrender_t *lineRender = nullptr;
     bool editMode = false;
     int draggingCorner = -1;
     int draggingEdge = -1;

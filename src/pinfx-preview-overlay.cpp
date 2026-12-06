@@ -142,14 +142,16 @@ bool pointWithinOrMovingInward(const Corner &from, const Corner &to,
 }
 
 Corners constrainCornerMove(const Corners &from, const Corners &candidate,
-                            int movedCorner, double marginX, double marginY)
+                            int movedCorner, double marginX, double marginY,
+                            bool allowOutside)
 {
     // Only the actively dragged handle is constrained. If it starts outside
     // the soft margin, inward movement remains possible.
     auto acceptable = [&](const Corners &q) {
         return isValidQuad(q) &&
-               pointWithinOrMovingInward(from[movedCorner], q[movedCorner],
-                                         marginX, marginY);
+               (allowOutside ||
+                pointWithinOrMovingInward(from[movedCorner], q[movedCorner],
+                                          marginX, marginY));
     };
     if (acceptable(candidate))
         return candidate;
@@ -174,7 +176,8 @@ Corners constrainCornerMove(const Corners &from, const Corners &candidate,
 }
 
 Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
-                          int edge, double marginX, double marginY)
+                          int edge, double marginX, double marginY,
+                          bool allowOutside)
 {
     const int next=(edge+1)%4;
     // Only the two endpoints of the dragged edge are constrained. An
@@ -194,8 +197,8 @@ Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
     };
     auto acceptable = [&](const Corners &q) {
         return isValidQuad(q) &&
-               endpointWithin(edge, q) &&
-               endpointWithin(next, q);
+               (allowOutside ||
+                (endpointWithin(edge, q) && endpointWithin(next, q)));
     };
     if (acceptable(candidate))
         return candidate;
@@ -467,12 +470,6 @@ PinFXPreviewOverlay::~PinFXPreviewOverlay()
 {
     scanTimer.stop();
     detachDrawCallback();
-    if (lineRender) {
-        obs_enter_graphics();
-        gs_texrender_destroy(lineRender);
-        obs_leave_graphics();
-        lineRender = nullptr;
-    }
 
 
     if (displayWidget)
@@ -702,92 +699,6 @@ bool clipGuideLine(const Vec2 &a,const Vec2 &b,double width,double height,Vec2 &
 
 // Render only the yellow connector strokes at 4x resolution, then explicitly
 // linearly downsample them into the OBS preview. No outline or dark fringe.
-void drawYellowLinesAA(gs_texrender_t *&render, uint32_t width, uint32_t height,
-                       const Vec2 points[4])
-{
-    constexpr uint32_t scale = 4;
-    const uint32_t rw = width * scale;
-    const uint32_t rh = height * scale;
-    if (!render)
-        render = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-    if (!render || !gs_texrender_begin(render, rw, rh))
-        return;
-
-    gs_viewport_push();
-    gs_projection_push();
-    gs_matrix_push();
-    gs_set_viewport(0, 0, (int)rw, (int)rh);
-    gs_ortho(0.0f, (float)rw, 0.0f, (float)rh, -100.0f, 100.0f);
-    struct vec4 clearColor;
-    vec4_zero(&clearColor);
-    gs_clear(GS_CLEAR_COLOR, &clearColor, 0.0f, 0);
-
-    gs_blend_state_push();
-    gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
-    gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
-    gs_eparam_t *colorParam = solid ? gs_effect_get_param_by_name(solid, "color") : nullptr;
-    if (solid && colorParam) {
-        struct vec4 yellow;
-        vec4_set(&yellow, 1.0f, 0.80f, 0.10f, 1.0f);
-        gs_effect_set_vec4(colorParam, &yellow);
-        while (gs_effect_loop(solid, "Solid")) {
-            gs_render_start(true);
-            const double halfWidth = 0.75 * scale;
-            for (int i = 0; i < 4; ++i) {
-                const Vec2 a{points[i].x * scale, points[i].y * scale};
-                const Vec2 b{points[(i + 1) % 4].x * scale,
-                             points[(i + 1) % 4].y * scale};
-                const double dx=b.x-a.x, dy=b.y-a.y;
-                const double length=std::hypot(dx,dy);
-                if (length < 0.001) continue;
-                const double nx=-dy/length*halfWidth;
-                const double ny= dx/length*halfWidth;
-                const Vec2 v0{a.x+nx,a.y+ny}, v1{b.x+nx,b.y+ny};
-                const Vec2 v2{b.x-nx,b.y-ny}, v3{a.x-nx,a.y-ny};
-                triangle(v0,v1,v2);
-                triangle(v0,v2,v3);
-            }
-            gs_render_stop(GS_TRIS);
-        }
-    }
-    gs_blend_state_pop();
-    gs_matrix_pop();
-    gs_projection_pop();
-    gs_viewport_pop();
-    gs_texrender_end(render);
-
-    gs_texture_t *texture = gs_texrender_get_texture(render);
-    gs_effect_t *effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
-    gs_eparam_t *imageParam = effect ? gs_effect_get_param_by_name(effect, "image") : nullptr;
-    gs_eparam_t *multiplierParam = effect ? gs_effect_get_param_by_name(effect, "multiplier") : nullptr;
-    if (!texture || !effect || !imageParam || !multiplierParam)
-        return;
-
-    gs_sampler_info samplerInfo{};
-    samplerInfo.filter = GS_FILTER_LINEAR;
-    samplerInfo.address_u = GS_ADDRESS_CLAMP;
-    samplerInfo.address_v = GS_ADDRESS_CLAMP;
-    gs_samplerstate_t *sampler = gs_samplerstate_create(&samplerInfo);
-    gs_viewport_push();
-    gs_projection_push();
-    gs_matrix_push();
-    gs_set_viewport(0, 0, (int)width, (int)height);
-    gs_ortho(0.0f, (float)width, 0.0f, (float)height, -100.0f, 100.0f);
-    gs_effect_set_texture(imageParam, texture);
-    gs_effect_set_float(multiplierParam, 1.0f);
-    if (sampler)
-        gs_effect_set_next_sampler(imageParam, sampler);
-    gs_blend_state_push();
-    gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
-    while (gs_effect_loop(effect, "Draw"))
-        gs_draw_sprite(texture, 0, width, height);
-    gs_blend_state_pop();
-    gs_matrix_pop();
-    gs_projection_pop();
-    gs_viewport_pop();
-    if (sampler)
-        gs_samplerstate_destroy(sampler);
-}
 
 void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 {
@@ -840,9 +751,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     for (int i=0;i<4;++i)
         points[i] = {r.x + imageCorners[i].x*r.w,
                      r.y + imageCorners[i].y*r.h};
-
-    // Render connector lines separately at 4x; manipulation handles stay native.
-    drawYellowLinesAA(lineRender, cx, cy, points);
 
     gs_viewport_push();
     gs_projection_push();
@@ -1199,8 +1107,12 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             const double marginY = 7.5 * dpr / r.h;
             const double minDx = marginX - minX, maxDx = 1.0 - marginX - maxX;
             const double minDy = marginY - minY, maxDy = 1.0 - marginY - maxY;
-            dx = minDx <= maxDx ? std::clamp(dx, minDx, maxDx) : 0.0;
-            dy = minDy <= maxDy ? std::clamp(dy, minDy, maxDy) : 0.0;
+            const bool allowOutside =
+                (mouse->modifiers() & Qt::ShiftModifier) != 0;
+            if (!allowOutside) {
+                dx = minDx <= maxDx ? std::clamp(dx, minDx, maxDx) : 0.0;
+                dy = minDy <= maxDy ? std::clamp(dy, minDy, maxDy) : 0.0;
+            }
 
             Corners moved{};
             for (int i = 0; i < 4; ++i) {
@@ -1265,8 +1177,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 }
                 const double marginX = 7.5 * dpr / r.w;
                 const double marginY = 7.5 * dpr / r.h;
+                const bool allowOutside =
+                    (mouse->modifiers() & Qt::ShiftModifier) != 0;
                 const Corners limited=constrainEdgeMove(
-                    visible,candidate,draggingEdge,marginX,marginY);
+                    visible,candidate,draggingEdge,marginX,marginY,allowOutside);
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
                     src[i]=inner[i];
@@ -1307,16 +1221,17 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 candidate=visible;
                 const double marginX = 7.5 * dpr / r.w;
                 const double marginY = 7.5 * dpr / r.h;
+                const bool allowOutside =
+                    (mouse->modifiers() & Qt::ShiftModifier) != 0;
                 candidate[draggingCorner]={
-                    std::clamp(targetX,marginX,1.0-marginX),
-                    std::clamp(targetY,marginY,1.0-marginY)
+                    allowOutside ? targetX : std::clamp(targetX,marginX,1.0-marginX),
+                    allowOutside ? targetY : std::clamp(targetY,marginY,1.0-marginY)
                 };
 
-                // Stop at the first degenerate/inverted triangle. The
-                // constraint interpolates only the dragged corner; it never
-                // adjusts any of the other three corners.
+                // Shift bypasses the canvas bounds, but never permits the
+                // quad to become degenerate or invert its winding.
                 const Corners limited=constrainCornerMove(
-                    visible,candidate,draggingCorner,marginX,marginY);
+                    visible,candidate,draggingCorner,marginX,marginY,allowOutside);
 
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
