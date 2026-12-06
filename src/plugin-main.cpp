@@ -173,22 +173,28 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     if(!gs_texrender_begin_with_color_space(c->render,w,h,sourceSpace)){
         fail("texrender-begin","gs_texrender_begin_with_color_space returned false");return;
     }
-    // Follow Exeldro's 3D Effect capture setup: normalized projection,
-    // pixel-to-normalized source transform, and transparent full-size texrender.
-    gs_viewport_push();gs_matrix_push();gs_blend_state_push();
-    gs_reset_blend_state();gs_enable_blending(false);gs_blend_function(GS_BLEND_ONE,GS_BLEND_ZERO);
-    gs_set_viewport(0,0,(int)w,(int)h);
-    gs_ortho(-1.0f,1.0f,-1.0f,1.0f,-100.0f,100.0f);
-    struct vec4 clearColor;vec4_zero(&clearColor);
-    gs_clear(GS_CLEAR_COLOR,&clearColor,0.0f,0);
+    // Direct port of Exeldro's orthographic 3D Effect source-capture path.
+    // The only addition is a uniform scale in normalized source space for Zoom.
+    gs_viewport_push();
+    gs_matrix_push();
+    gs_blend_state_push();
+    gs_reset_blend_state();
+    gs_enable_blending(false);
+    gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+
+    const float fw = (float)w;
+    const float fh = (float)h;
+    struct vec4 clear_color;
+    vec4_zero(&clear_color);
+    gs_clear(GS_CLEAR_COLOR, &clear_color, 0.0f, 0);
+
+    gs_ortho(-1.0f, 1.0f, -1.0f, 1.0f,
+             -(float)(1 << 22), (float)(1 << 22));
     const double zoom=std::clamp((double)c->zoom,0.1,1.0);
-    // Exeldro's final source-space conversion, extended with a centered zoom:
-    // M = T(-1,-1) * S(2/w,2/h) * T(center) * S(zoom) * T(-center).
-    gs_matrix_translate3f(-1.0f,-1.0f,0.0f);
-    gs_matrix_scale3f(2.0f/(float)w,2.0f/(float)h,1.0f);
-    gs_matrix_translate3f((float)w*0.5f,(float)h*0.5f,0.0f);
-    gs_matrix_scale3f((float)zoom,(float)zoom,1.0f);
-    gs_matrix_translate3f(-(float)w*0.5f,-(float)h*0.5f,0.0f);
+    // Exeldro's normalized orthographic transform, with centered zoom.
+    gs_matrix_scale3f((float)zoom, (float)zoom, 1.0f);
+    gs_matrix_translate3f(-1.0f, -1.0f, 0.0f);
+    gs_matrix_scale3f(2.0f/fw, 2.0f/fh, 1.0f);
     const uint32_t targetFlags=obs_source_get_output_flags(target);
     const bool customDraw=(targetFlags&OBS_SOURCE_CUSTOM_DRAW)!=0;
     const bool asyncSource=(targetFlags&OBS_SOURCE_ASYNC)!=0;
@@ -196,7 +202,9 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
         obs_source_default_render(target);
     else
         obs_source_video_render(target);
-    gs_blend_state_pop();gs_matrix_pop();gs_viewport_pop();
+    gs_blend_state_pop();
+    gs_matrix_pop();
+    gs_viewport_pop();
     gs_texrender_end(c->render);
     gs_texture_t*tex=gs_texrender_get_texture(c->render);
     if(!tex){fail("texrender-texture","gs_texrender_get_texture returned null");return;}
