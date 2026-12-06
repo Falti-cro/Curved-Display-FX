@@ -174,14 +174,13 @@ void vertex(double x, double y)
 
 void triangle(const Vec2 &a, const Vec2 &b, const Vec2 &c)
 {
-    gs_color(0xFFFFFFFF);
     vertex(a.x, a.y);
-    gs_color(0xFFFFFFFF);
     vertex(b.x, b.y);
-    gs_color(0xFFFFFFFF);
     vertex(c.x, c.y);
 }
 
+// Emit a constant-alpha strip on one side of a line. Each alpha band is
+// rendered in its own Solid pass, so no per-vertex color array is needed.
 void lineBand(const Vec2 &a, const Vec2 &b, double innerOffset,
               double outerOffset, bool positiveSide)
 {
@@ -199,36 +198,8 @@ void lineBand(const Vec2 &a, const Vec2 &b, double innerOffset,
     const Vec2 outerA{a.x + nx * outerOffset, a.y + ny * outerOffset};
     const Vec2 outerB{b.x + nx * outerOffset, b.y + ny * outerOffset};
 
-    // triangle() supplies exactly one colour for each of its vertices.
     triangle(innerA, innerB, outerB);
-    gs_color(0xFFFFFFFF);
-    vertex(innerA.x, innerA.y);
-    gs_color(0x00FFFFFF);
-    vertex(outerB.x, outerB.y);
-    gs_color(0x00FFFFFF);
-    vertex(outerA.x, outerA.y);
-}
-
-void antialiasedLine(const Vec2 &a, const Vec2 &b, double thickness)
-{
-    const double half = thickness * 0.5;
-    lineBand(a, b, half, half + 0.75, true);
-    lineBand(a, b, half, half + 0.75, false);
-
-    const double dx = b.x - a.x;
-    const double dy = b.y - a.y;
-    const double length = std::hypot(dx, dy);
-    if (length < 0.001)
-        return;
-    const double nx = -dy / length * half;
-    const double ny =  dx / length * half;
-    const Vec2 p1{a.x + nx, a.y + ny};
-    const Vec2 p2{b.x + nx, b.y + ny};
-    const Vec2 p3{b.x - nx, b.y - ny};
-    const Vec2 p4{a.x - nx, a.y - ny};
-    gs_color(0xFFFFFFFF);
-    triangle(p1, p2, p3);
-    triangle(p1, p3, p4);
+    triangle(innerA, outerB, outerA);
 }
 
 bool pointInQuad(const Vec2 &p, const Vec2 q[4])
@@ -268,7 +239,7 @@ void drawSolid(gs_effect_t *effect, gs_eparam_t *colorParam,
                const struct vec4 &color, Draw draw)
 {
     gs_effect_set_vec4(colorParam, &color);
-    while (gs_effect_loop(effect, "SolidColored")) {
+    while (gs_effect_loop(effect, "Solid")) {
         gs_render_start(true);
         draw();
         gs_render_stop(GS_TRIS);
@@ -557,11 +528,31 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         ? gs_effect_get_param_by_name(solid, "color") : nullptr;
     if (solid && colorParam) {
         struct vec4 color;
+        // 1 px opaque line core, plus three narrow constant-alpha
+        // coverage bands on each side. All passes use the uniform-color
+        // Solid technique: no gs_color calls or per-vertex color buffers.
         vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
-            for (int i = 0; i < 4; ++i)
-                antialiasedLine(points[i], points[(i + 1) % 4], 1.0);
+            for (int i = 0; i < 4; ++i) {
+                lineBand(points[i], points[(i + 1) % 4], 0.0, 0.5, true);
+                lineBand(points[i], points[(i + 1) % 4], 0.0, 0.5, false);
+            }
         });
+
+        const float fringeAlpha[3] = {0.75f, 0.50f, 0.25f};
+        for (int band = 0; band < 3; ++band) {
+            const double inner = 0.5 + band * 0.25;
+            const double outer = inner + 0.25;
+            vec4_set(&color, 1.0f, 0.80f, 0.10f, fringeAlpha[band]);
+            drawSolid(solid, colorParam, color, [&] {
+                for (int i = 0; i < 4; ++i) {
+                    lineBand(points[i], points[(i + 1) % 4],
+                             inner, outer, true);
+                    lineBand(points[i], points[(i + 1) % 4],
+                             inner, outer, false);
+                }
+            });
+        }
 
         vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
