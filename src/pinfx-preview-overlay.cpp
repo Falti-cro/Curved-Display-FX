@@ -1217,8 +1217,14 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 displayWidget->update();
         } else if (r.w > 0.0 && r.h > 0.0 && draggingCorner >= 0) {
             Corners corners = readCorners(filter);
-            const double targetX = std::clamp((mouse->position().x()*dpr-r.x)/r.w,0.0,1.0);
-            const double targetY = std::clamp((mouse->position().y()*dpr-r.y)/r.h,0.0,1.0);
+            const bool allowOutside =
+                (mouse->modifiers() & Qt::ShiftModifier) != 0;
+            const double rawTargetX = (mouse->position().x()*dpr-r.x)/r.w;
+            const double rawTargetY = (mouse->position().y()*dpr-r.y)/r.h;
+            const double targetX = allowOutside
+                ? rawTargetX : std::clamp(rawTargetX,0.0,1.0);
+            const double targetY = allowOutside
+                ? rawTargetY : std::clamp(rawTargetY,0.0,1.0);
             const double inset=(1.0-zoom)*0.5;
             const Point inner[4]={
                 {inset,inset},{1.0-inset,inset},
@@ -1237,8 +1243,6 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 candidate=visible;
                 const double marginX = 7.5 * dpr / r.w;
                 const double marginY = 7.5 * dpr / r.h;
-                const bool allowOutside =
-                    (mouse->modifiers() & Qt::ShiftModifier) != 0;
                 candidate[draggingCorner]={
                     allowOutside ? targetX : std::clamp(targetX,marginX,1.0-marginX),
                     allowOutside ? targetY : std::clamp(targetY,marginY,1.0-marginY)
