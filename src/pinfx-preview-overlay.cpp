@@ -4,7 +4,6 @@
 #include <obs.h>
 #include <obs-frontend-api.h>
 #include <qt-display.hpp>
-#include <window-basic-main.hpp>
 #include <graphics/matrix4.h>
 #include <graphics/vec3.h>
 
@@ -581,7 +580,7 @@ void PinFXPreviewOverlay::drawMainPreview(void *data,uint32_t cx,uint32_t cy)
 {
     static_cast<PinFXPreviewOverlay *>(data)->drawPerspectiveGuides(cx,cy);
 }
-void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t,uint32_t)
+void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t cx,uint32_t cy)
 {
     obs_source_t *filter=nullptr,*source=nullptr;
     bool enabled=false;
@@ -602,26 +601,21 @@ void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t,uint32_t)
     obs_data_release(settings);
     if(!show) { obs_source_release(source); obs_source_release(filter); return; }
 
-    auto *main=mainPreviewWidget ? static_cast<OBSBasic *>(mainPreviewWidget->window()) : nullptr;
-    // The preview widget's top-level window is OBSBasic. GetDisplayRect is
-    // inline in OBS 28's UI header, so this does not link against OBS internals.
-    if (!main) {
-        for (QWidget *top : QApplication::topLevelWidgets()) {
-            if (QString::fromLatin1(top->metaObject()->className()) == "OBSBasic") {
-                main=static_cast<OBSBasic *>(top);
-                break;
-            }
-        }
-    }
     obs_source_t *sceneSource=obs_frontend_get_current_scene();
     obs_scene_t *scene=sceneSource ? obs_scene_from_source(sceneSource) : nullptr;
     obs_video_info ovi{};
-    int previewX=0,previewY=0,previewW=0,previewH=0;
-    if(!main||!scene||!obs_get_video_info(&ovi)||!ovi.base_width||!ovi.base_height) {
+    if(!scene||!cx||!cy||!obs_get_video_info(&ovi)||!ovi.base_width||!ovi.base_height) {
         if(sceneSource) obs_source_release(sceneSource);
         obs_source_release(source); obs_source_release(filter); return;
     }
-    main->GetDisplayRect(previewX,previewY,previewW,previewH);
+    // OBS 28's main preview displays the base canvas centered in the
+    // OBSQTDisplay surface. Recreate that fitted canvas rectangle from the
+    // draw callback dimensions, avoiding private OBS UI headers entirely.
+    const Rect previewRect=fittedImageRect(ovi.base_width,ovi.base_height,cx,cy);
+    const int previewX=(int)std::lround(previewRect.x);
+    const int previewY=(int)std::lround(previewRect.y);
+    const int previewW=(int)std::lround(previewRect.w);
+    const int previewH=(int)std::lround(previewRect.h);
     if(previewW<=0||previewH<=0) {
         obs_source_release(sceneSource); obs_source_release(source); obs_source_release(filter); return;
     }
