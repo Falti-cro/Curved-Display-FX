@@ -526,6 +526,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
         const Rect r = fittedImageRect(obs_source_get_width(source),
                                        obs_source_get_height(source), dw, dh);
+        obs_data_t *settings = obs_source_get_settings(filter);
+        const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
+        obs_data_release(settings);
         if (r.w > 0.0 && r.h > 0.0) {
             Corners corners = readCorners(filter);
             corners[draggingCorner].x = std::clamp(
