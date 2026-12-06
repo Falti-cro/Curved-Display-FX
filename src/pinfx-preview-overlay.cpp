@@ -1121,15 +1121,13 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             const double marginY = 7.5 * dpr / r.h;
             const double minDx = marginX - minX, maxDx = 1.0 - marginX - maxX;
             const double minDy = marginY - minY, maxDy = 1.0 - marginY - maxY;
-            const bool allowOutside =
-                shiftHeld;
             if (shiftHeld && shouldLogShiftDrag())
                 blog(LOG_INFO,
                      "[3D PinFX][SHIFT] mode=whole eventMods=0x%x appShift=%d "
                      "delta=(%.5f,%.5f) visibleBounds=(%.5f,%.5f,%.5f,%.5f)",
                      (unsigned)eventModifiers, shiftHeld, dx, dy,
                      minX, minY, maxX, maxY);
-            if (!allowOutside) {
+            {
                 auto constrainAxis = [](double delta, double minDelta,
                                          double maxDelta, double currentMin,
                                          double currentMax, double margin,
@@ -1215,10 +1213,8 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 }
                 const double marginX = 7.5 * dpr / r.w;
                 const double marginY = 7.5 * dpr / r.h;
-                const bool allowOutside =
-                    shiftHeld;
                 const Corners limited=constrainEdgeMove(
-                    visible,candidate,draggingEdge,marginX,marginY,allowOutside);
+                    visible,candidate,draggingEdge,marginX,marginY,false);
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
                     src[i]=inner[i];
@@ -1286,8 +1282,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 
                 // Shift bypasses the canvas bounds, but never permits the
                 // quad to become degenerate or invert its winding.
+                // SHIFT changes the drag mode, not the canvas boundary.
+                // Keep the dragged corner inside the preview bounding box.
                 const Corners limited=constrainCornerMove(
-                    visible,candidate,draggingCorner,marginX,marginY,allowOutside);
+                    visible,candidate,draggingCorner,marginX,marginY,false);
 
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
