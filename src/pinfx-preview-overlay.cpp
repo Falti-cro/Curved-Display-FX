@@ -186,14 +186,13 @@ Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
     // the constrained canvas axis is Y; for left/right edges it is X.
     // Checking the tangential coordinate as well can reject a valid inward
     // move on a slanted perspective edge (one endpoint drifts tangentially).
-    const bool verticalSide = (edge == 1 || edge == 3);
     auto endpointWithin = [&](int index, const Corners &q) {
-        if (verticalSide) {
-            return coordinateWithinOrMovingInward(
-                from[index].x, q[index].x, marginX, 1.0-marginX);
-        }
-        return coordinateWithinOrMovingInward(
-            from[index].y, q[index].y, marginY, 1.0-marginY);
+        // Test both canvas axes, not only the edge's nominal normal axis.
+        // Shift moves parallel to a slanted edge and therefore changes both
+        // coordinates. Each coordinate may move inward from an existing
+        // limit, but may not move farther out through the opposite limit.
+        return pointWithinOrMovingInward(from[index], q[index],
+                                         marginX, marginY);
     };
     auto acceptable = [&](const Corners &q) {
         return isValidQuad(q) &&
@@ -1110,8 +1109,25 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             const bool allowOutside =
                 (mouse->modifiers() & Qt::ShiftModifier) != 0;
             if (!allowOutside) {
-                dx = minDx <= maxDx ? std::clamp(dx, minDx, maxDx) : 0.0;
-                dy = minDy <= maxDy ? std::clamp(dy, minDy, maxDy) : 0.0;
+                auto constrainAxis = [](double delta, double minDelta,
+                                         double maxDelta, double currentMin,
+                                         double currentMax, double margin,
+                                         double upperMargin) {
+                    if (minDelta <= maxDelta)
+                        return std::clamp(delta, minDelta, maxDelta);
+                    // The quad is already wider/taller than the permitted
+                    // canvas area. Do not freeze it: allow motion back from
+                    // whichever boundary the requested direction approaches.
+                    if (currentMin < margin && delta < 0.0)
+                        return 0.0;
+                    if (currentMax > upperMargin && delta > 0.0)
+                        return 0.0;
+                    return delta;
+                };
+                dx = constrainAxis(dx, minDx, maxDx, minX, maxX,
+                                   marginX, 1.0-marginX);
+                dy = constrainAxis(dy, minDy, maxDy, minY, maxY,
+                                   marginY, 1.0-marginY);
             }
 
             Corners moved{};
