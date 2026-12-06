@@ -1,0 +1,57 @@
+cmake_minimum_required(VERSION 3.20)
+project(obs-3d-pinfx LANGUAGES CXX)
+
+set(PLUGIN_BUILD_VERSION "0.1.0-dev" CACHE STRING "Unique plugin build version")
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT DEFINED OBS_SDK_ROOT)
+  message(FATAL_ERROR "OBS_SDK_ROOT must point to the OBS Studio 28 source checkout.")
+endif()
+
+# Use the exact OBS 28.1.2 headers and generated configuration headers.
+set(OBS_SOURCE_INCLUDE_DIR "${OBS_SDK_ROOT}/libobs")
+set(OBS_GENERATED_INCLUDE_DIR "${OBS_SDK_ROOT}/build64/config")
+if(NOT EXISTS "${OBS_SOURCE_INCLUDE_DIR}/obs-module.h")
+  message(FATAL_ERROR "OBS headers not found at ${OBS_SOURCE_INCLUDE_DIR}")
+endif()
+if(NOT EXISTS "${OBS_GENERATED_INCLUDE_DIR}/obsconfig.h")
+  message(FATAL_ERROR "Generated OBS headers not found at ${OBS_GENERATED_INCLUDE_DIR}")
+endif()
+
+find_library(OBS_LIBOBS_LIBRARY NAMES obs libobs
+  HINTS
+    "${OBS_SDK_ROOT}/build64/install/bin/64bit"
+    "${OBS_SDK_ROOT}/build64/libobs/Release")
+if(NOT OBS_LIBOBS_LIBRARY)
+  message(FATAL_ERROR "Could not locate OBS 28 obs.lib under ${OBS_SDK_ROOT}/build64")
+endif()
+
+# Reuse the Qt 6.3.1 package installed by the OBS 28.1.2 Windows build.
+set(OBS_WINDOWS_DEPS_DIR "${OBS_SDK_ROOT}/../obs-build-dependencies/windows-deps-2022-08-02-x64")
+if(NOT EXISTS "${OBS_WINDOWS_DEPS_DIR}/lib/cmake/Qt6/Qt6Config.cmake")
+  message(FATAL_ERROR "OBS 28 Qt package not found at ${OBS_WINDOWS_DEPS_DIR}")
+endif()
+list(PREPEND CMAKE_PREFIX_PATH "${OBS_WINDOWS_DEPS_DIR}")
+find_package(Qt6 6.3.1 EXACT REQUIRED COMPONENTS Widgets)
+
+add_library(obs-3d-pinfx MODULE src/plugin-main.cpp)
+target_include_directories(obs-3d-pinfx PRIVATE
+  "${OBS_SOURCE_INCLUDE_DIR}"
+  "${OBS_GENERATED_INCLUDE_DIR}")
+target_link_libraries(obs-3d-pinfx PRIVATE
+  "${OBS_LIBOBS_LIBRARY}"
+  Qt6::Widgets)
+target_compile_definitions(obs-3d-pinfx PRIVATE
+  WIN32_LEAN_AND_MEAN NOMINMAX
+  PLUGIN_BUILD_VERSION="${PLUGIN_BUILD_VERSION}")
+set_target_properties(obs-3d-pinfx PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "obs-3d-pinfx"
+  SUFFIX ".dll")
+
+install(TARGETS obs-3d-pinfx
+  RUNTIME DESTINATION "obs-plugins/64bit"
+  LIBRARY DESTINATION "obs-plugins/64bit")
