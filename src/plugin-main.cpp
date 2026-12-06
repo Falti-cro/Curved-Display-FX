@@ -482,14 +482,24 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
         if (aaTexture) {
             const bool outputPreviousSrgb = gs_framebuffer_srgb_enabled();
             gs_enable_framebuffer_srgb(true);
-            gs_effect_set_texture_srgb(gs_effect_get_param_by_name(effect, "image"), aaTexture);
+            gs_eparam_t *aaImageParam = gs_effect_get_param_by_name(effect, "image");
+            gs_effect_set_texture_srgb(aaImageParam, aaTexture);
             gs_effect_set_float(gs_effect_get_param_by_name(effect, "multiplier"), 1.0f);
+            gs_sampler_info aaSamplerInfo{};
+            aaSamplerInfo.filter = GS_FILTER_LINEAR;
+            aaSamplerInfo.address_u = GS_ADDRESS_CLAMP;
+            aaSamplerInfo.address_v = GS_ADDRESS_CLAMP;
+            gs_samplerstate_t *aaSampler = gs_samplerstate_create(&aaSamplerInfo);
+            if (aaSampler)
+                gs_effect_set_next_sampler(aaImageParam, aaSampler);
             gs_blend_state_push();
             gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA,
                                        GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
             while (gs_effect_loop(effect, "Draw"))
                 gs_draw_sprite(aaTexture, 0, w, h);
             gs_blend_state_pop();
+            if (aaSampler)
+                gs_samplerstate_destroy(aaSampler);
             gs_enable_framebuffer_srgb(outputPreviousSrgb);
         }
         return;

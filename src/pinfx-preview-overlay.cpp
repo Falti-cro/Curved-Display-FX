@@ -291,43 +291,6 @@ void triangle(const Vec2 &a, const Vec2 &b, const Vec2 &c)
 
 // Emit a constant-alpha strip on one side of a line. Each alpha band is
 // rendered in its own Solid pass, so no per-vertex color array is needed.
-void coloredVertex(const Vec2 &p, uint32_t color)
-{
-    gs_color(color);
-    gs_vertex2f((float)p.x, (float)p.y);
-}
-
-// One-pixel solid stroke with a one-pixel alpha ramp on each side.
-// This is actual edge coverage; it does not add a dark outline.
-void lineAA(const Vec2 &a, const Vec2 &b, double width)
-{
-    const double dx=b.x-a.x, dy=b.y-a.y;
-    const double length=std::hypot(dx,dy);
-    if(length<0.001) return;
-    const double nx=-dy/length, ny=dx/length;
-    const double half=width*0.5;
-    const Vec2 al{a.x+nx*half,a.y+ny*half};
-    const Vec2 bl{b.x+nx*half,b.y+ny*half};
-    const Vec2 ar{a.x-nx*half,a.y-ny*half};
-    const Vec2 br{b.x-nx*half,b.y-ny*half};
-    const Vec2 alo{a.x+nx*(half+1.0),a.y+ny*(half+1.0)};
-    const Vec2 blo{b.x+nx*(half+1.0),b.y+ny*(half+1.0)};
-    const Vec2 aro{a.x-nx*(half+1.0),a.y-ny*(half+1.0)};
-    const Vec2 bro{b.x-nx*(half+1.0),b.y-ny*(half+1.0)};
-
-    // Solid center: every vertex must have a matching color entry
-    // because this batch also contains per-vertex alpha fringe vertices.
-    coloredVertex(al,0xFFFFFFFF); coloredVertex(bl,0xFFFFFFFF); coloredVertex(br,0xFFFFFFFF);
-    coloredVertex(al,0xFFFFFFFF); coloredVertex(br,0xFFFFFFFF); coloredVertex(ar,0xFFFFFFFF);
-
-    // Positive-side fringe: opaque at the stroke edge, transparent outside.
-    coloredVertex(al,0xFFFFFFFF); coloredVertex(bl,0xFFFFFFFF); coloredVertex(blo,0x00FFFFFF);
-    coloredVertex(al,0xFFFFFFFF); coloredVertex(blo,0x00FFFFFF); coloredVertex(alo,0x00FFFFFF);
-    // Negative-side fringe.
-    coloredVertex(ar,0xFFFFFFFF); coloredVertex(bro,0x00FFFFFF); coloredVertex(br,0xFFFFFFFF);
-    coloredVertex(ar,0xFFFFFFFF); coloredVertex(aro,0x00FFFFFF); coloredVertex(bro,0x00FFFFFF);
-}
-
 bool pointInQuad(const Vec2 &p, const Vec2 q[4])
 {
     bool inside = false;
@@ -504,6 +467,12 @@ PinFXPreviewOverlay::~PinFXPreviewOverlay()
 {
     scanTimer.stop();
     detachDrawCallback();
+    if (lineRender) {
+        obs_enter_graphics();
+        gs_texrender_destroy(lineRender);
+        obs_leave_graphics();
+        lineRender = nullptr;
+    }
 
 
     if (displayWidget)
@@ -730,6 +699,88 @@ bool clipGuideLine(const Vec2 &a,const Vec2 &b,double width,double height,Vec2 &
     outA={a.x+t0*dx,a.y+t0*dy}; outB={a.x+t1*dx,a.y+t1*dy}; return true;
 }
 }
+
+// Render only the yellow connector strokes at 4x resolution, then explicitly
+// linearly downsample them into the OBS preview. No outline or dark fringe.
+void drawYellowLinesAA(gs_texrender_t *&render, uint32_t width, uint32_t height,
+                       const Vec2 points[4])
+{
+    constexpr uint32_t scale = 4;
+    const uint32_t rw = width * scale;
+    const uint32_t rh = height * scale;
+    if (!render)
+        render = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+    if (!render || !gs_texrender_begin(render, rw, rh))
+        return;
+
+    gs_viewport_push();
+    gs_projection_push();
+    gs_matrix_push();
+    gs_set_viewport(0, 0, (int)rw, (int)rh);
+    gs_ortho(0.0f, (float)rw, 0.0f, (float)rh, -100.0f, 100.0f);
+    struct vec4 clearColor;
+    vec4_zero(&clearColor);
+    gs_clear(GS_CLEAR_COLOR, &clearColor, 0.0f, 0);
+
+    gs_blend_state_push();
+    gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+    gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+    gs_eparam_t *colorParam = solid ? gs_effect_get_param_by_name(solid, "color") : nullptr;
+    if (solid && colorParam) {
+        struct vec4 yellow;
+        vec4_set(&yellow, 1.0f, 0.80f, 0.10f, 1.0f);
+        gs_effect_set_vec4(colorParam, &yellow);
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(true);
+            const double halfWidth = 0.75 * scale;
+            for (int i = 0; i < 4; ++i) {
+                const Vec2 a{points[i].x * scale, points[i].y * scale};
+                const Vec2 b{points[(i + 1) % 4].x * scale,
+                             points[(i + 1) % 4].y * scale};
+                const double dx=b.x-a.x, dy=b.y-a.y;
+                const double length=std::hypot(dx,dy);
+                if (length < 0.001) continue;
+                const double nx=-dy/length*halfWidth;
+                const double ny= dx/length*halfWidth;
+                const Vec2 v0{a.x+nx,a.y+ny}, v1{b.x+nx,b.y+ny};
+                const Vec2 v2{b.x-nx,b.y-ny}, v3{a.x-nx,a.y-ny};
+                triangle(v0,v1,v2);
+                triangle(v0,v2,v3);
+            }
+            gs_render_stop(GS_TRIS);
+        }
+    }
+    gs_blend_state_pop();
+    gs_matrix_pop();
+    gs_projection_pop();
+    gs_viewport_pop();
+    gs_texrender_end(render);
+
+    gs_texture_t *texture = gs_texrender_get_texture(render);
+    gs_effect_t *effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+    gs_eparam_t *imageParam = effect ? gs_effect_get_param_by_name(effect, "image") : nullptr;
+    gs_eparam_t *multiplierParam = effect ? gs_effect_get_param_by_name(effect, "multiplier") : nullptr;
+    if (!texture || !effect || !imageParam || !multiplierParam)
+        return;
+
+    gs_sampler_info samplerInfo{};
+    samplerInfo.filter = GS_FILTER_LINEAR;
+    samplerInfo.address_u = GS_ADDRESS_CLAMP;
+    samplerInfo.address_v = GS_ADDRESS_CLAMP;
+    gs_samplerstate_t *sampler = gs_samplerstate_create(&samplerInfo);
+    gs_effect_set_texture(imageParam, texture);
+    gs_effect_set_float(multiplierParam, 1.0f);
+    if (sampler)
+        gs_effect_set_next_sampler(imageParam, sampler);
+    gs_blend_state_push();
+    gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+    while (gs_effect_loop(effect, "Draw"))
+        gs_draw_sprite(texture, 0, width, height);
+    gs_blend_state_pop();
+    if (sampler)
+        gs_samplerstate_destroy(sampler);
+}
+
 void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 {
     obs_source_t *filter = nullptr;
@@ -771,31 +822,20 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         return;
     }
     const double inset = (1.0 - zoom) * 0.5;
-    // The outer frame follows the complete source canvas, independent of
-    // zoom. The yellow manipulation handles remain on the zoomed visible quad.
-    const Point canvasCorners[4] = {
-        mapPoint(homography, 0.0, 0.0),
-        mapPoint(homography, 1.0, 0.0),
-        mapPoint(homography, 1.0, 1.0),
-        mapPoint(homography, 0.0, 1.0)
-    };
     const Point imageCorners[4] = {
         mapPoint(homography, inset, inset),
         mapPoint(homography, 1.0-inset, inset),
         mapPoint(homography, 1.0-inset, 1.0-inset),
         mapPoint(homography, inset, 1.0-inset)
     };
-    Vec2 canvasPoints[4], points[4];
-    for (int i=0;i<4;++i) {
-        canvasPoints[i] = {r.x + canvasCorners[i].x*r.w,
-                           r.y + canvasCorners[i].y*r.h};
+    Vec2 points[4];
+    for (int i=0;i<4;++i)
         points[i] = {r.x + imageCorners[i].x*r.w,
                      r.y + imageCorners[i].y*r.h};
-    }
 
-    // Draw the editor guides directly at native display resolution.
-    // Their geometry defines the actual pixel width; no intermediate target,
-    // supersampling, or downsampling is involved.
+    // Render connector lines separately at 4x; manipulation handles stay native.
+    drawYellowLinesAA(lineRender, cx, cy, points);
+
     gs_viewport_push();
     gs_projection_push();
     gs_matrix_push();
@@ -810,13 +850,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     if (solid && colorParam) {
         struct vec4 color;
 
-        // Plain yellow connecting lines with alpha-ramped edges.
-        // No black outline or secondary contour.
-        vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
-        drawSolid(solid, colorParam, color, [&] {
-            for (int i = 0; i < 4; ++i)
-                lineAA(points[i], points[(i + 1) % 4], 1.5);
-        });
 
         // Handles are deliberately drawn after the connecting lines.
         vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
