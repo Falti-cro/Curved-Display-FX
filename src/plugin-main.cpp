@@ -72,7 +72,7 @@ void pinfx_filter_remove(void*,obs_source_t *parent){if(parent)queue_overlay_tar
 obs_properties_t *pinfx_filter_properties(void*){
     obs_properties_t*p=obs_properties_create();
     obs_properties_add_bool(p,"edit_mode","Show Corner Pin Handles");
-    obs_properties_add_float_slider(p,"zoom","Zoom",0.1,4.0,0.01);
+    obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
     return p;
 }
 void pinfx_filter_defaults(obs_data_t*s){
@@ -229,7 +229,7 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     gs_enable_framebuffer_srgb(true);
     gs_effect_set_texture_srgb(image,tex);
     gs_effect_set_float(gs_effect_get_param_by_name(effect,"multiplier"),multiplier);
-    const double zoom=std::clamp((double)c->zoom,0.1,4.0);
+    const double zoom=std::clamp((double)c->zoom,0.1,1.0);
     constexpr int divisions=32;
     uint64_t passes=0;
     while(gs_effect_loop(effect,technique)){
@@ -239,14 +239,12 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
             const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
             const Point p00=mapPoint(homography,u0,v0),p10=mapPoint(homography,u1,v0);
             const Point p11=mapPoint(homography,u1,v1),p01=mapPoint(homography,u0,v1);
-            const auto tu=[zoom](double u){return 0.5+(u-0.5)/zoom;};
-            const auto tv=[zoom](double v){return 0.5+(v-0.5)/zoom;};
-            addVertex(p00.x*w,p00.y*h,tu(u0),1.0-tv(v0));
-            addVertex(p10.x*w,p10.y*h,tu(u1),1.0-tv(v0));
-            addVertex(p11.x*w,p11.y*h,tu(u1),1.0-tv(v1));
-            addVertex(p00.x*w,p00.y*h,tu(u0),1.0-tv(v0));
-            addVertex(p11.x*w,p11.y*h,tu(u1),1.0-tv(v1));
-            addVertex(p01.x*w,p01.y*h,tu(u0),1.0-tv(v1));
+            addVertex((0.5+(p00.x-0.5)*zoom)*w,(0.5+(p00.y-0.5)*zoom)*h,u0,1.0-v0);
+            addVertex((0.5+(p10.x-0.5)*zoom)*w,(0.5+(p10.y-0.5)*zoom)*h,u1,1.0-v0);
+            addVertex((0.5+(p11.x-0.5)*zoom)*w,(0.5+(p11.y-0.5)*zoom)*h,u1,1.0-v1);
+            addVertex((0.5+(p00.x-0.5)*zoom)*w,(0.5+(p00.y-0.5)*zoom)*h,u0,1.0-v0);
+            addVertex((0.5+(p11.x-0.5)*zoom)*w,(0.5+(p11.y-0.5)*zoom)*h,u1,1.0-v1);
+            addVertex((0.5+(p01.x-0.5)*zoom)*w,(0.5+(p01.y-0.5)*zoom)*h,u0,1.0-v1);
         }
         gs_render_stop(GS_TRIS);
     }
