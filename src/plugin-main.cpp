@@ -233,18 +233,32 @@ void pinfx_draw_guides(uint32_t width, uint32_t height)
     vec4_set(&color, 0.10f, 0.82f, 1.0f, 0.88f);
     gs_effect_set_vec4(colorParam, &color);
     const float thickness = std::max(1.0f, std::min(width, height) / 900.0f);
-    const float x0 = 0.0f, y0 = 0.0f;
-    const float x1 = (float)width, y1 = (float)height;
-    const float mx = x1 * 0.5f, my = y1 * 0.5f;
+    const float inset = thickness * 0.5f;
+    const float right = (float)width - inset;
+    const float bottom = (float)height - inset;
+    const float left = inset;
+    const float top = inset;
+
+    // Draw the four source-image borders. The corner-pin mesh then
+    // transforms these guides onto the four visible edges of the quad.
     while (gs_effect_loop(solid, "Solid")) {
         gs_render_start(true);
-        // Center axes in source space. The corner-pin homography warps
-        // these lines together with the image, so they remain inside it.
-        const float l = thickness * 0.5f;
-        gs_vertex2f(x0, my-l); gs_vertex2f(x1, my-l); gs_vertex2f(x1, my+l);
-        gs_vertex2f(x0, my-l); gs_vertex2f(x1, my+l); gs_vertex2f(x0, my+l);
-        gs_vertex2f(mx-l, y0); gs_vertex2f(mx+l, y0); gs_vertex2f(mx+l, y1);
-        gs_vertex2f(mx-l, y0); gs_vertex2f(mx+l, y1); gs_vertex2f(mx-l, y1);
+        // Top edge
+        gs_vertex2f(left, top); gs_vertex2f(right, top);
+        gs_vertex2f(right, top + thickness); gs_vertex2f(left, top);
+        gs_vertex2f(right, top + thickness); gs_vertex2f(left, top + thickness);
+        // Right edge
+        gs_vertex2f(right - thickness, top); gs_vertex2f(right, top);
+        gs_vertex2f(right, bottom); gs_vertex2f(right - thickness, top);
+        gs_vertex2f(right, bottom); gs_vertex2f(right - thickness, bottom);
+        // Bottom edge
+        gs_vertex2f(left, bottom - thickness); gs_vertex2f(right, bottom - thickness);
+        gs_vertex2f(right, bottom); gs_vertex2f(left, bottom - thickness);
+        gs_vertex2f(right, bottom); gs_vertex2f(left, bottom);
+        // Left edge
+        gs_vertex2f(left, top); gs_vertex2f(left + thickness, top);
+        gs_vertex2f(left + thickness, bottom); gs_vertex2f(left, top);
+        gs_vertex2f(left + thickness, bottom); gs_vertex2f(left, bottom);
         gs_render_stop(GS_TRIS);
     }
 }
