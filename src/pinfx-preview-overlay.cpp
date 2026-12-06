@@ -122,7 +122,7 @@ void circle(const Vec2 &center, double radius)
 
 template<typename Draw>
 void drawSolid(gs_effect_t *effect, gs_eparam_t *colorParam,
-               const vec4 &color, Draw draw)
+               const struct vec4 &color, Draw draw)
 {
     gs_effect_set_vec4(colorParam, &color);
     while (gs_effect_loop(effect, "Solid")) {
@@ -380,7 +380,7 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     gs_eparam_t *colorParam = effect
         ? gs_effect_get_param_by_name(effect, "color") : nullptr;
     if (effect && colorParam) {
-        vec4 color;
+        struct vec4 color;
         vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
         drawSolid(effect, colorParam, color, [&] {
             for (int i = 0; i < 4; ++i)
