@@ -1,0 +1,7 @@
+/build*/
+/obs-sdk/
+/obs-build-dependencies/
+/stage/
+/.cache/
+*.user
+*.suo
