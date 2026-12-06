@@ -1,82 +1,76 @@
 #include <obs-module.h>
 #include <obs.h>
 #include <obs-source.h>
-
+#include <obs-properties.h>
+#include <obs-frontend-api.h>
 #include <QApplication>
-
 #include "pinfx-preview-overlay.hpp"
-
 OBS_DECLARE_MODULE()
-
 #ifndef PLUGIN_BUILD_VERSION
 #define PLUGIN_BUILD_VERSION "development"
 #endif
-
 namespace {
-struct PinFXFilter {
-    obs_source_t *source;
-};
-
-const char *pinfx_filter_name(void *)
+struct PinFXFilter { obs_source_t *parentSource; };
+PinFXPreviewOverlay *previewOverlay=nullptr;
+const char *pinfx_filter_name(void *) { return "3D PinFX"; }
+void *pinfx_filter_create(obs_data_t *settings,obs_source_t *source)
 {
-    return "3D PinFX";
+ auto *f=new PinFXFilter{obs_source_get_ref(source)};
+ if(previewOverlay)previewOverlay->setEditTarget(source,obs_data_get_bool(settings,"edit_mode"));
+ return f;
 }
-
-void *pinfx_filter_create(obs_data_t *, obs_source_t *source)
-{
-    return new PinFXFilter{source};
-}
-
 void pinfx_filter_destroy(void *data)
 {
-    delete static_cast<PinFXFilter *>(data);
+ auto *f=static_cast<PinFXFilter*>(data);
+ if(previewOverlay)previewOverlay->clearEditTarget(f->parentSource);
+ obs_source_release(f->parentSource);delete f;
 }
-
-void pinfx_filter_video_render(void *data, gs_effect_t *effect)
+obs_properties_t *pinfx_filter_properties(void *)
 {
-    auto *filter = static_cast<PinFXFilter *>(data);
-    (void)effect; // OBS no longer uses the video_render effect parameter.
-
-    if (!obs_source_process_filter_begin(filter->source, GS_RGBA,
-                                         OBS_ALLOW_DIRECT_RENDERING))
-        return;
-
-    obs_source_process_filter_end(filter->source,
-                                  obs_get_base_effect(OBS_EFFECT_DEFAULT),
-                                  0, 0);
+ obs_properties_t *p=obs_properties_create();
+ obs_properties_add_bool(p,"edit_mode","Edit Mode");
+ return p;
 }
-
-obs_source_info pinfx_filter_info = {};
-PinFXPreviewOverlay *previewOverlay = nullptr;
-} // namespace
-
+void pinfx_filter_defaults(obs_data_t *settings)
+{
+ obs_data_set_default_bool(settings,"edit_mode",false);
+}
+void pinfx_filter_update(void *data,obs_data_t *settings)
+{
+ auto *f=static_cast<PinFXFilter*>(data);
+ if(previewOverlay)previewOverlay->setEditTarget(f->parentSource,obs_data_get_bool(settings,"edit_mode"));
+}
+void pinfx_filter_video_render(void *data,gs_effect_t *effect)
+{
+ auto *f=static_cast<PinFXFilter*>(data);(void)effect;
+ if(!obs_source_process_filter_begin(f->parentSource,GS_RGBA,OBS_ALLOW_DIRECT_RENDERING))return;
+ obs_source_process_filter_end(f->parentSource,obs_get_base_effect(OBS_EFFECT_DEFAULT),0,0);
+}
+obs_source_info pinfx_filter_info={};
+}
 MODULE_EXPORT const char *obs_module_description(void)
 {
-    return "3D PinFX - interactive perspective corner pin for OBS Studio";
+ return "3D PinFX - interactive perspective corner pin for OBS Studio";
 }
-
 bool obs_module_load(void)
 {
-    pinfx_filter_info.id = "3d_pinfx_filter";
-    pinfx_filter_info.type = OBS_SOURCE_TYPE_FILTER;
-    pinfx_filter_info.output_flags = OBS_SOURCE_VIDEO;
-    pinfx_filter_info.get_name = pinfx_filter_name;
-    pinfx_filter_info.create = pinfx_filter_create;
-    pinfx_filter_info.destroy = pinfx_filter_destroy;
-    pinfx_filter_info.video_render = pinfx_filter_video_render;
-    obs_register_source(&pinfx_filter_info);
-
-    blog(LOG_INFO, "[3d-pinfx] Filter registered (build %s)",
-         PLUGIN_BUILD_VERSION);
-
-    previewOverlay = new PinFXPreviewOverlay(QApplication::instance());
-    previewOverlay->start();
-
-    return true;
+ pinfx_filter_info.id="3d_pinfx_filter";
+ pinfx_filter_info.type=OBS_SOURCE_TYPE_FILTER;
+ pinfx_filter_info.output_flags=OBS_SOURCE_VIDEO;
+ pinfx_filter_info.get_name=pinfx_filter_name;
+ pinfx_filter_info.create=pinfx_filter_create;
+ pinfx_filter_info.destroy=pinfx_filter_destroy;
+ pinfx_filter_info.get_properties=pinfx_filter_properties;
+ pinfx_filter_info.get_defaults=pinfx_filter_defaults;
+ pinfx_filter_info.update=pinfx_filter_update;
+ pinfx_filter_info.video_render=pinfx_filter_video_render;
+ obs_register_source(&pinfx_filter_info);
+ blog(LOG_INFO,"[3d-pinfx] Filter registered (build %s)",PLUGIN_BUILD_VERSION);
+ previewOverlay=new PinFXPreviewOverlay(QApplication::instance());
+ previewOverlay->start();
+ return true;
 }
-
 void obs_module_unload(void)
 {
-    delete previewOverlay;
-    previewOverlay = nullptr;
+ delete previewOverlay;previewOverlay=nullptr;
 }
