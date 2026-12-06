@@ -6,6 +6,7 @@
 
 #include <QApplication>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QPlatformSurfaceEvent>
 #include <QWindow>
 
@@ -383,6 +384,23 @@ void PinFXPreviewOverlay::tick()
         }
     }
     filtersWindow = window;
+    if (window) {
+        // OBS creates property buttons as QPushButtons with QSizePolicy::Maximum.
+        // Give these two controls an explicit, identical width instead of
+        // trying to equalize their widths by padding their text.
+        constexpr int mirrorButtonWidth = 120; // Qt logical pixels
+        const auto buttons = window->findChildren<QPushButton *>();
+        for (QPushButton *button : buttons) {
+            const QString text = button->text().trimmed();
+            if (text == QStringLiteral("Flip Vertical") ||
+                text == QStringLiteral("Flip Horizontal")) {
+                if (button->width() != mirrorButtonWidth ||
+                    button->minimumWidth() != mirrorButtonWidth ||
+                    button->maximumWidth() != mirrorButtonWidth)
+                    button->setFixedWidth(mirrorButtonWidth);
+            }
+        }
+    }
     if (!window) {
         detachDrawCallback();
         obs_source_release(target);
