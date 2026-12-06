@@ -37,7 +37,10 @@ endif()
 list(PREPEND CMAKE_PREFIX_PATH "${OBS_WINDOWS_DEPS_DIR}")
 find_package(Qt6 6.3.1 EXACT REQUIRED COMPONENTS Widgets)
 
-add_library(obs-3d-pinfx MODULE src/plugin-main.cpp)
+add_library(obs-3d-pinfx MODULE
+  src/plugin-main.cpp
+  src/pinfx-preview-overlay.cpp
+  src/pinfx-preview-overlay.hpp)
 target_include_directories(obs-3d-pinfx PRIVATE
   "${OBS_SOURCE_INCLUDE_DIR}"
   "${OBS_GENERATED_INCLUDE_DIR}")

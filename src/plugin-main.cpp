@@ -2,6 +2,8 @@
 #include <obs.h>
 #include <obs-source.h>
 
+#include "pinfx-preview-overlay.hpp"
+
 OBS_DECLARE_MODULE()
 
 #ifndef PLUGIN_BUILD_VERSION
@@ -9,7 +11,6 @@ OBS_DECLARE_MODULE()
 #endif
 
 namespace {
-
 struct PinFXFilter {
     obs_source_t *source;
 };
@@ -40,13 +41,13 @@ void pinfx_filter_video_render(void *data, gs_effect_t *effect)
                                          OBS_ALLOW_DIRECT_RENDERING))
         return;
 
-    const uint32_t width = obs_source_get_base_width(target);
-    const uint32_t height = obs_source_get_base_height(target);
-    obs_source_process_filter_end(filter->source, effect, width, height);
+    obs_source_process_filter_end(filter->source, effect,
+                                  obs_source_get_base_width(target),
+                                  obs_source_get_base_height(target));
 }
 
 obs_source_info pinfx_filter_info = {};
-
+PinFXPreviewOverlay *previewOverlay = nullptr;
 } // namespace
 
 MODULE_EXPORT const char *obs_module_description(void)
@@ -63,14 +64,19 @@ bool obs_module_load(void)
     pinfx_filter_info.create = pinfx_filter_create;
     pinfx_filter_info.destroy = pinfx_filter_destroy;
     pinfx_filter_info.video_render = pinfx_filter_video_render;
-
     obs_register_source(&pinfx_filter_info);
 
     blog(LOG_INFO, "[3d-pinfx] Filter registered (build %s)",
          PLUGIN_BUILD_VERSION);
+
+    previewOverlay = new PinFXPreviewOverlay(qApp);
+    previewOverlay->start();
+
     return true;
 }
 
 void obs_module_unload(void)
 {
+    delete previewOverlay;
+    previewOverlay = nullptr;
 }
