@@ -391,8 +391,8 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         return;
     }
 
-    const uint32_t sourceW = obs_source_get_width(source);
-    const uint32_t sourceH = obs_source_get_height(source);
+    const uint32_t sourceW = obs_source_get_base_width(source);
+    const uint32_t sourceH = obs_source_get_base_height(source);
     if (!sourceW || !sourceH) {
         obs_source_release(source);
         obs_source_release(filter);
@@ -511,8 +511,8 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         const double py = mouse->position().y() * dpr;
         const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
         const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
-        const Rect r = fittedImageRect(obs_source_get_width(source),
-                                       obs_source_get_height(source), dw, dh);
+        const Rect r = fittedImageRect(obs_source_get_base_width(source),
+                                       obs_source_get_base_height(source), dw, dh);
         const Corners corners = readCorners(filter);
         obs_data_t *settings = obs_source_get_settings(filter);
         const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
@@ -573,8 +573,8 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         const double dpr = displayWidget->devicePixelRatioF();
         const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
         const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
-        const Rect r = fittedImageRect(obs_source_get_width(source),
-                                       obs_source_get_height(source), dw, dh);
+        const Rect r = fittedImageRect(obs_source_get_base_width(source),
+                                       obs_source_get_base_height(source), dw, dh);
         obs_data_t *settings = obs_source_get_settings(filter);
         const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
         obs_data_release(settings);
