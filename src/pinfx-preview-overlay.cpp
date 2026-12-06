@@ -241,16 +241,24 @@ bool activeFiltersWindowMatches(obs_source_t *source)
 
 class DrawingOverlay final : public QWidget {
 public:
-    DrawingOverlay(QWidget *parent, std::array<QPointF, 4> *points,
+    DrawingOverlay(QWidget *owner, std::array<QPointF, 4> *points,
                    std::function<void()> changed)
-        : QWidget(parent), points_(points), changed_(std::move(changed))
+        : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint |
+                            Qt::WindowDoesNotAcceptFocus),
+          points_(points), changed_(std::move(changed))
     {
         setObjectName(QStringLiteral("PinFXDrawingOverlay"));
+        // This is a separate, non-activating top-level tool window owned by
+        // the OBS preview. Windows only supports reliable per-pixel alpha
+        // for translucent top-level windows; using WA_TranslucentBackground
+        // on an ordinary child widget produced an opaque black rectangle.
         setAttribute(Qt::WA_TranslucentBackground, true);
+        setAttribute(Qt::WA_ShowWithoutActivating, true);
         setAttribute(Qt::WA_NoSystemBackground, true);
         setAttribute(Qt::WA_OpaquePaintEvent, false);
         setAttribute(Qt::WA_StyledBackground, false);
         setAutoFillBackground(false);
+        setFocusPolicy(Qt::NoFocus);
         setMouseTracking(true);
     }
 
@@ -471,7 +479,7 @@ void PinFXPreviewOverlay::createOverlay()
     updateOverlayGeometry();
 
     blog(LOG_INFO,
-         "[3d-pinfx] TRANSPARENT CANVAS OVERLAY CREATED widget=%p geometry=%d,%d %dx%d",
+         "[3d-pinfx] TRANSLUCENT TOP-LEVEL CANVAS OVERLAY CREATED widget=%p global_geometry=%d,%d %dx%d",
          overlay.data(), overlay->x(), overlay->y(),
          overlay->width(), overlay->height());
 }
@@ -482,7 +490,8 @@ void PinFXPreviewOverlay::updateOverlayGeometry()
         return;
 
     const QRect canvas = canvasRectFor(preview);
-    overlay->setGeometry(canvas);
+    const QPoint globalTopLeft = preview->mapToGlobal(canvas.topLeft());
+    overlay->setGeometry(QRect(globalTopLeft, canvas.size()));
     overlay->update();
 }
 
