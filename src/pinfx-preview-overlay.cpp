@@ -178,7 +178,8 @@ void triangle(const Vec2 &a, const Vec2 &b, const Vec2 &c)
     vertex(c.x, c.y);
 }
 
-void lineQuad(const Vec2 &a, const Vec2 &b, double thickness)
+void lineBand(const Vec2 &a, const Vec2 &b, double innerOffset,
+              double outerOffset, bool positiveSide)
 {
     const double dx = b.x - a.x;
     const double dy = b.y - a.y;
@@ -186,14 +187,56 @@ void lineQuad(const Vec2 &a, const Vec2 &b, double thickness)
     if (length < 0.001)
         return;
 
-    const double nx = -dy / length * thickness * 0.5;
-    const double ny =  dx / length * thickness * 0.5;
+    const double sign = positiveSide ? 1.0 : -1.0;
+    const double nx = -dy / length * sign;
+    const double ny =  dx / length * sign;
+    const Vec2 innerA{a.x + nx * innerOffset, a.y + ny * innerOffset};
+    const Vec2 innerB{b.x + nx * innerOffset, b.y + ny * innerOffset};
+    const Vec2 outerA{a.x + nx * outerOffset, a.y + ny * outerOffset};
+    const Vec2 outerB{b.x + nx * outerOffset, b.y + ny * outerOffset};
+
+    gs_color(0xFFFFFFFF);
+    triangle(innerA, innerB, outerB);
+    gs_color(0xFFFFFFFF);
+    vertex(innerA.x, innerA.y);
+    gs_color(0x00FFFFFF);
+    vertex(outerB.x, outerB.y);
+    vertex(outerA.x, outerA.y);
+}
+
+void antialiasedLine(const Vec2 &a, const Vec2 &b, double thickness)
+{
+    const double half = thickness * 0.5;
+    lineBand(a, b, half, half + 0.75, true);
+    lineBand(a, b, half, half + 0.75, false);
+
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double length = std::hypot(dx, dy);
+    if (length < 0.001)
+        return;
+    const double nx = -dy / length * half;
+    const double ny =  dx / length * half;
     const Vec2 p1{a.x + nx, a.y + ny};
     const Vec2 p2{b.x + nx, b.y + ny};
     const Vec2 p3{b.x - nx, b.y - ny};
     const Vec2 p4{a.x - nx, a.y - ny};
+    gs_color(0xFFFFFFFF);
     triangle(p1, p2, p3);
     triangle(p1, p3, p4);
+}
+
+bool pointInQuad(const Vec2 &p, const Vec2 q[4])
+{
+    bool inside = false;
+    for (int i = 0, j = 3; i < 4; j = i++) {
+        const bool crosses = ((q[i].y > p.y) != (q[j].y > p.y)) &&
+            (p.x < (q[j].x - q[i].x) * (p.y - q[i].y) /
+                       (q[j].y - q[i].y) + q[i].x);
+        if (crosses)
+            inside = !inside;
+    }
+    return inside;
 }
 
 
@@ -495,7 +538,7 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
             for (int i = 0; i < 4; ++i)
-                lineQuad(points[i], points[(i + 1) % 4], 1.0);
+                antialiasedLine(points[i], points[(i + 1) % 4], 1.0);
         });
 
         vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
@@ -587,27 +630,49 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             mapPoint(homography,1.0-inset,1.0-inset),
             mapPoint(homography,inset,1.0-inset)
         };
+        Vec2 visibleCorners[4];
         double best = 17.0*dpr*17.0*dpr;
         int hit = -1;
         for(int i=0;i<4;++i) {
-            const double x=r.x+imageCorners[i].x*r.w, y=r.y+imageCorners[i].y*r.h;
+            const double x=r.x+imageCorners[i].x*r.w;
+            const double y=r.y+imageCorners[i].y*r.h;
+            visibleCorners[i]={x,y};
             const double dx=x-px, dy=y-py, distance=dx*dx+dy*dy;
             if(distance<best){best=distance;hit=i;}
         }
 
-        obs_source_release(source);
-        obs_source_release(filter);
-
         if (hit >= 0) {
             draggingCorner = hit;
+            draggingWhole = false;
             displayWidget->grabMouse();
+            obs_source_release(source);
+            obs_source_release(filter);
             mouse->accept();
             return true;
         }
+
+        if (pointInQuad({px, py}, visibleCorners)) {
+            draggingCorner = -1;
+            draggingWhole = true;
+            dragStartCorners = {{corners[0].x, corners[0].y,
+                                 corners[1].x, corners[1].y,
+                                 corners[2].x, corners[2].y,
+                                 corners[3].x, corners[3].y}};
+            dragStartX = (px - r.x) / r.w;
+            dragStartY = (py - r.y) / r.h;
+            displayWidget->grabMouse();
+            obs_source_release(source);
+            obs_source_release(filter);
+            mouse->accept();
+            return true;
+        }
+
+        obs_source_release(source);
+        obs_source_release(filter);
         return false;
     }
 
-    if (event->type() == QEvent::MouseMove && draggingCorner >= 0) {
+    if (event->type() == QEvent::MouseMove && (draggingCorner >= 0 || draggingWhole)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         obs_source_t *filter = nullptr;
         obs_source_t *source = nullptr;
@@ -634,7 +699,34 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         obs_data_t *settings = obs_source_get_settings(filter);
         const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
         obs_data_release(settings);
-        if (r.w > 0.0 && r.h > 0.0) {
+        if (r.w > 0.0 && r.h > 0.0 && draggingWhole) {
+            const double currentX = (mouse->position().x() * dpr - r.x) / r.w;
+            const double currentY = (mouse->position().y() * dpr - r.y) / r.h;
+            double dx = currentX - dragStartX;
+            double dy = currentY - dragStartY;
+
+            double minX = dragStartCorners[0], maxX = dragStartCorners[0];
+            double minY = dragStartCorners[1], maxY = dragStartCorners[1];
+            for (int i = 1; i < 4; ++i) {
+                minX = std::min(minX, dragStartCorners[i * 2]);
+                maxX = std::max(maxX, dragStartCorners[i * 2]);
+                minY = std::min(minY, dragStartCorners[i * 2 + 1]);
+                maxY = std::max(maxY, dragStartCorners[i * 2 + 1]);
+            }
+            const double minDx = -minX, maxDx = 1.0 - maxX;
+            const double minDy = -minY, maxDy = 1.0 - maxY;
+            dx = minDx <= maxDx ? std::clamp(dx, minDx, maxDx) : 0.0;
+            dy = minDy <= maxDy ? std::clamp(dy, minDy, maxDy) : 0.0;
+
+            Corners moved{};
+            for (int i = 0; i < 4; ++i) {
+                moved[i] = {dragStartCorners[i * 2] + dx,
+                            dragStartCorners[i * 2 + 1] + dy};
+            }
+            writeCorners(filter, moved);
+            if (displayWidget)
+                displayWidget->update();
+        } else if (r.w > 0.0 && r.h > 0.0 && draggingCorner >= 0) {
             Corners corners = readCorners(filter);
             const double targetX = std::clamp((mouse->position().x()*dpr-r.x)/r.w,0.0,1.0);
             const double targetY = std::clamp((mouse->position().y()*dpr-r.y)/r.h,0.0,1.0);
@@ -687,10 +779,11 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
 
-    if (event->type() == QEvent::MouseButtonRelease && draggingCorner >= 0) {
+    if (event->type() == QEvent::MouseButtonRelease && (draggingCorner >= 0 || draggingWhole)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton) {
             draggingCorner = -1;
+            draggingWhole = false;
             if (displayWidget)
                 displayWidget->releaseMouse();
             mouse->accept();

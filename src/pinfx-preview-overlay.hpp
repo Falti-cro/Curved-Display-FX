@@ -6,6 +6,7 @@
 #include <QWidget>
 #include <QWindow>
 
+#include <array>
 #include <mutex>
 
 #include <obs.h>
@@ -39,4 +40,8 @@ private:
     obs_display_t *displayHandle = nullptr;
     bool editMode = false;
     int draggingCorner = -1;
+    bool draggingWhole = false;
+    std::array<double, 8> dragStartCorners{};
+    double dragStartX = 0.0;
+    double dragStartY = 0.0;
 };
