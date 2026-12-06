@@ -220,10 +220,8 @@ const char *pinfx_get_tech_name_and_multiplier(enum gs_color_space currentSpace,
 }
 
 
-void pinfx_draw_guides(PinFXFilter *c, uint32_t width, uint32_t height)
+void pinfx_draw_guides(uint32_t width, uint32_t height)
 {
-    if (!obs_data_get_bool(obs_source_get_settings(c->filterSource), "show_guides"))
-        return;
     gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
     if (!solid)
         return;
@@ -485,9 +483,10 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
             gs_viewport_push();
             gs_projection_push();
             gs_matrix_push();
+            gs_matrix_identity();
             gs_set_viewport(0, 0, (int)baseWidth, (int)baseHeight);
             gs_ortho(0.0f, (float)baseWidth, 0.0f, (float)baseHeight, -100.0f, 100.0f);
-            pinfx_draw_guides(c, baseWidth, baseHeight);
+            pinfx_draw_guides(baseWidth, baseHeight);
             gs_matrix_pop();
             gs_projection_pop();
             gs_viewport_pop();
