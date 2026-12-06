@@ -12,6 +12,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
+#include <QPaintEngine>
 #include <QWidget>
 
 #include <windows.h>
