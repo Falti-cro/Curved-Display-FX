@@ -197,24 +197,6 @@ void lineQuad(const Vec2 &a, const Vec2 &b, double thickness)
 }
 
 
-void drawObsStyleLine(const Vec2 &a, const Vec2 &b, double thickness)
-{
-    const double dx=b.x-a.x;
-    const double dy=b.y-a.y;
-    const double length=std::hypot(dx,dy);
-    if (length < 0.001)
-        return;
-
-    // OBS DrawLine uses a filled quad. Rotate that quad for the arbitrary
-    // projective edges; this keeps the same crisp, screen-space line style.
-    const float angle=(float)std::atan2(dy,dx);
-    gs_matrix_push();
-    gs_matrix_translate3f((float)a.x,(float)a.y,0.0f);
-    gs_matrix_rotaa4f(0.0f,0.0f,1.0f,angle);
-    gs_matrix_translate3f(0.0f,(float)(-thickness*0.5),0.0f);
-    gs_draw_quadf(nullptr,0,(float)length,(float)thickness);
-    gs_matrix_pop();
-}
 
 void circle(const Vec2 &center, double radius)
 {
@@ -505,15 +487,13 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         ? gs_effect_get_param_by_name(effect, "color") : nullptr;
     if (effect && colorParam) {
         struct vec4 color;
-        // Use the same quad-based line primitive as OBSBasicPreview::DrawLine.
-        // Coordinates are already in display pixels, so the resulting outline
-        // has the same stable screen-space thickness at every preview scale.
+        // Recreate OBS' thin filled-line geometry with the public graphics
+        // primitives exposed to plugins (gs_draw_quadf is UI-internal).
         vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
-        gs_effect_set_vec4(colorParam, &color);
-        while (gs_effect_loop(effect, "Solid")) {
+        drawSolid(effect, colorParam, color, [&] {
             for (int i=0;i<4;++i)
-                drawObsStyleLine(points[i],points[(i+1)%4],2.0);
-        }
+                lineQuad(points[i],points[(i+1)%4],1.0);
+        });
 
         vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
         drawSolid(effect, colorParam, color, [&] {
