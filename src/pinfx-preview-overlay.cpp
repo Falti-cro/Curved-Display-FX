@@ -62,14 +62,39 @@ void writeCorners(obs_source_t *filter, const Corners &c)
 
 struct Rect { double x, y, w, h; };
 
-double zoomCoordinate(double value, double zoom)
+struct Point { double x, y; };
+
+bool solveHomography(const Corners &q, double h[8])
 {
-    return 0.5 + (value - 0.5) * std::clamp(zoom, 0.1, 1.0);
+    const Point src[4] = {{0,0},{1,0},{1,1},{0,1}};
+    double a[8][9]{};
+    for (int i = 0; i < 4; ++i) {
+        const double u=src[i].x, v=src[i].y, x=q[i].x, y=q[i].y;
+        const int r=i*2;
+        a[r][0]=u; a[r][1]=v; a[r][2]=1; a[r][6]=-u*x; a[r][7]=-v*x; a[r][8]=x;
+        a[r+1][3]=u; a[r+1][4]=v; a[r+1][5]=1; a[r+1][6]=-u*y; a[r+1][7]=-v*y; a[r+1][8]=y;
+    }
+    for (int col=0; col<8; ++col) {
+        int pivot=col;
+        for (int row=col+1; row<8; ++row)
+            if (std::abs(a[row][col])>std::abs(a[pivot][col])) pivot=row;
+        if (std::abs(a[pivot][col])<1e-10) return false;
+        if (pivot!=col) for (int j=col;j<9;++j) std::swap(a[pivot][j],a[col][j]);
+        const double div=a[col][col];
+        for (int j=col;j<9;++j) a[col][j]/=div;
+        for (int row=0;row<8;++row) if(row!=col) {
+            const double f=a[row][col];
+            for(int j=col;j<9;++j) a[row][j]-=f*a[col][j];
+        }
+    }
+    for(int i=0;i<8;++i) h[i]=a[i][8];
+    return true;
 }
 
-double unzoomCoordinate(double value, double zoom)
+Point mapPoint(const double h[8], double u, double v)
 {
-    return 0.5 + (value - 0.5) / std::clamp(zoom, 0.1, 1.0);
+    const double d=h[6]*u+h[7]*v+1.0;
+    return {(h[0]*u+h[1]*v+h[2])/d,(h[3]*u+h[4]*v+h[5])/d};
 }
 
 Rect fittedImageRect(uint32_t sourceW, uint32_t sourceH,
@@ -373,11 +398,22 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
     obs_data_release(settings);
     const Rect r = fittedImageRect(sourceW, sourceH, cx, cy);
-    Vec2 points[4];
-    for (int i = 0; i < 4; ++i) {
-        points[i] = {r.x + zoomCoordinate(corners[i].x, zoom) * r.w,
-                     r.y + zoomCoordinate(corners[i].y, zoom) * r.h};
+    double homography[8];
+    if (!solveHomography(corners, homography)) {
+        obs_source_release(source);
+        obs_source_release(filter);
+        return;
     }
+    const double inset = (1.0 - zoom) * 0.5;
+    const Point imageCorners[4] = {
+        mapPoint(homography, inset, inset),
+        mapPoint(homography, 1.0-inset, inset),
+        mapPoint(homography, 1.0-inset, 1.0-inset),
+        mapPoint(homography, inset, 1.0-inset)
+    };
+    Vec2 points[4];
+    for (int i=0;i<4;++i)
+        points[i] = {r.x + imageCorners[i].x*r.w, r.y + imageCorners[i].y*r.h};
 
     gs_viewport_push();
     gs_projection_push();
@@ -476,18 +512,25 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
         obs_data_release(settings);
 
-        double best = 17.0 * dpr * 17.0 * dpr;
+        double homography[8];
+        if (!solveHomography(corners, homography)) {
+            obs_source_release(source);
+            obs_source_release(filter);
+            return false;
+        }
+        const double inset = (1.0 - zoom) * 0.5;
+        const Point imageCorners[4] = {
+            mapPoint(homography,inset,inset),
+            mapPoint(homography,1.0-inset,inset),
+            mapPoint(homography,1.0-inset,1.0-inset),
+            mapPoint(homography,inset,1.0-inset)
+        };
+        double best = 17.0*dpr*17.0*dpr;
         int hit = -1;
-        for (int i = 0; i < 4; ++i) {
-            const double x = r.x + zoomCoordinate(corners[i].x, zoom) * r.w;
-            const double y = r.y + zoomCoordinate(corners[i].y, zoom) * r.h;
-            const double dx = x - px;
-            const double dy = y - py;
-            const double distance = dx * dx + dy * dy;
-            if (distance < best) {
-                best = distance;
-                hit = i;
-            }
+        for(int i=0;i<4;++i) {
+            const double x=r.x+imageCorners[i].x*r.w, y=r.y+imageCorners[i].y*r.h;
+            const double dx=x-px, dy=y-py, distance=dx*dx+dy*dy;
+            if(distance<best){best=distance;hit=i;}
         }
 
         obs_source_release(source);
@@ -532,11 +575,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         if (r.w > 0.0 && r.h > 0.0) {
             Corners corners = readCorners(filter);
             corners[draggingCorner].x = std::clamp(
-                unzoomCoordinate((mouse->position().x() * dpr - r.x) / r.w, zoom),
-                0.0, 1.0);
+                (mouse->position().x()*dpr-r.x)/r.w, 0.0, 1.0);
             corners[draggingCorner].y = std::clamp(
-                unzoomCoordinate((mouse->position().y() * dpr - r.y) / r.h, zoom),
-                0.0, 1.0);
+                (mouse->position().y()*dpr-r.y)/r.h, 0.0, 1.0);
             writeCorners(filter, corners);
             if (displayWidget)
                 displayWidget->update();
