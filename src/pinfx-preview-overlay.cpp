@@ -62,6 +62,16 @@ void writeCorners(obs_source_t *filter, const Corners &c)
 
 struct Rect { double x, y, w, h; };
 
+double zoomCoordinate(double value, double zoom)
+{
+    return 0.5 + (value - 0.5) * std::clamp(zoom, 0.1, 1.0);
+}
+
+double unzoomCoordinate(double value, double zoom)
+{
+    return 0.5 + (value - 0.5) / std::clamp(zoom, 0.1, 1.0);
+}
+
 Rect fittedImageRect(uint32_t sourceW, uint32_t sourceH,
                      uint32_t displayW, uint32_t displayH)
 {
@@ -359,11 +369,14 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     }
 
     const Corners corners = readCorners(filter);
+    obs_data_t *settings = obs_source_get_settings(filter);
+    const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
+    obs_data_release(settings);
     const Rect r = fittedImageRect(sourceW, sourceH, cx, cy);
     Vec2 points[4];
     for (int i = 0; i < 4; ++i) {
-        points[i] = {r.x + corners[i].x * r.w,
-                     r.y + corners[i].y * r.h};
+        points[i] = {r.x + zoomCoordinate(corners[i].x, zoom) * r.w,
+                     r.y + zoomCoordinate(corners[i].y, zoom) * r.h};
     }
 
     gs_viewport_push();
@@ -459,12 +472,15 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         const Rect r = fittedImageRect(obs_source_get_width(source),
                                        obs_source_get_height(source), dw, dh);
         const Corners corners = readCorners(filter);
+        obs_data_t *settings = obs_source_get_settings(filter);
+        const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
+        obs_data_release(settings);
 
         double best = 17.0 * dpr * 17.0 * dpr;
         int hit = -1;
         for (int i = 0; i < 4; ++i) {
-            const double x = r.x + corners[i].x * r.w;
-            const double y = r.y + corners[i].y * r.h;
+            const double x = r.x + zoomCoordinate(corners[i].x, zoom) * r.w;
+            const double y = r.y + zoomCoordinate(corners[i].y, zoom) * r.h;
             const double dx = x - px;
             const double dy = y - py;
             const double distance = dx * dx + dy * dy;
@@ -513,9 +529,11 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         if (r.w > 0.0 && r.h > 0.0) {
             Corners corners = readCorners(filter);
             corners[draggingCorner].x = std::clamp(
-                (mouse->position().x() * dpr - r.x) / r.w, 0.0, 1.0);
+                unzoomCoordinate((mouse->position().x() * dpr - r.x) / r.w, zoom),
+                0.0, 1.0);
             corners[draggingCorner].y = std::clamp(
-                (mouse->position().y() * dpr - r.y) / r.h, 0.0, 1.0);
+                unzoomCoordinate((mouse->position().y() * dpr - r.y) / r.h, zoom),
+                0.0, 1.0);
             writeCorners(filter, corners);
             if (displayWidget)
                 displayWidget->update();
