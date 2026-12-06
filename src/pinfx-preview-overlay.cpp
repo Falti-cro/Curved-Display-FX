@@ -5,6 +5,7 @@
 #include <qt-display.hpp>
 
 #include <QApplication>
+#include <QCursor>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QPlatformSurfaceEvent>
@@ -770,6 +771,91 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
     }
 
     if (event->type() == QEvent::MouseMove &&
+        draggingCorner < 0 && draggingEdge < 0 && !draggingWhole) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        obs_source_t *filter = nullptr;
+        obs_source_t *source = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if (filterSource)
+                filter = obs_source_get_ref(filterSource);
+            if (targetSource)
+                source = obs_source_get_ref(targetSource);
+        }
+        if (!filter || !source) {
+            if (filter)
+                obs_source_release(filter);
+            if (source)
+                obs_source_release(source);
+            displayWidget->unsetCursor();
+            return QObject::eventFilter(watched, event);
+        }
+
+        const double dpr = displayWidget->devicePixelRatioF();
+        const double px = mouse->position().x() * dpr;
+        const double py = mouse->position().y() * dpr;
+        const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
+        const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
+        const Rect r = fittedImageRect(obs_source_get_base_width(source),
+                                       obs_source_get_base_height(source), dw, dh);
+        const Corners corners = readCorners(filter);
+        obs_data_t *settings = obs_source_get_settings(filter);
+        const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
+        obs_data_release(settings);
+        double h[8];
+        if (!solveHomography(corners, h)) {
+            displayWidget->unsetCursor();
+        } else {
+            const double inset = (1.0 - zoom) * 0.5;
+            const Point uv[4] = {{inset,inset},{1.0-inset,inset},
+                                 {1.0-inset,1.0-inset},{inset,1.0-inset}};
+            Vec2 p[4];
+            for (int i=0;i<4;++i) {
+                const Point q=mapPoint(h,uv[i].x,uv[i].y);
+                p[i]={r.x+q.x*r.w,r.y+q.y*r.h};
+            }
+
+            bool onCorner=false;
+            for (const Vec2 &q : p) {
+                const double dx=q.x-px, dy=q.y-py;
+                if (dx*dx+dy*dy <= 17.0*dpr*17.0*dpr) {
+                    onCorner=true;
+                    break;
+                }
+            }
+
+            int onEdge=-1;
+            double best=12.0*dpr*12.0*dpr;
+            for (int i=0;i<4;++i) {
+                const Vec2 mid{(p[i].x+p[(i+1)%4].x)*0.5,
+                               (p[i].y+p[(i+1)%4].y)*0.5};
+                const double dx=mid.x-px, dy=mid.y-py;
+                const double distance=dx*dx+dy*dy;
+                if (distance<best) {
+                    best=distance;
+                    onEdge=i;
+                }
+            }
+
+            if (onCorner) {
+                displayWidget->setCursor(Qt::CrossCursor); // Precision Select
+            } else if (onEdge>=0) {
+                const Vec2 edge{p[(onEdge+1)%4].x-p[onEdge].x,
+                                p[(onEdge+1)%4].y-p[onEdge].y};
+                displayWidget->setCursor(std::abs(edge.x)>=std::abs(edge.y)
+                    ? Qt::SizeVerCursor : Qt::SizeHorCursor);
+            } else if (pointInQuad({px,py},p)) {
+                displayWidget->setCursor(Qt::PointingHandCursor);
+            } else {
+                displayWidget->unsetCursor();
+            }
+        }
+        obs_source_release(source);
+        obs_source_release(filter);
+        return QObject::eventFilter(watched, event);
+    }
+
+    if (event->type() == QEvent::MouseMove &&
         (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         obs_source_t *filter = nullptr;
@@ -856,8 +942,8 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             const Corners corners = readCorners(filter);
             const double currentX = (mouse->position().x()*dpr-r.x)/r.w;
             const double currentY = (mouse->position().y()*dpr-r.y)/r.h;
-            const double dx = currentX-dragStartX;
-            const double dy = currentY-dragStartY;
+            const double rawDx = currentX-dragStartX;
+            const double rawDy = currentY-dragStartY;
             const double inset=(1.0-zoom)*0.5;
             const Point inner[4]={
                 {inset,inset},{1.0-inset,inset},
@@ -874,9 +960,23 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 }
                 candidate=visible;
                 const int next=(draggingEdge+1)%4;
-                for (const int index : {draggingEdge,next}) {
-                    candidate[index].x+=dx;
-                    candidate[index].y+=dy;
+                // Edge handles move only along the screen-space normal
+                // (exactly 90 degrees to the selected edge).
+                const Vec2 edgeVector{
+                    (visible[next].x-visible[draggingEdge].x)*r.w,
+                    (visible[next].y-visible[draggingEdge].y)*r.h
+                };
+                const double edgeLength=std::hypot(edgeVector.x,edgeVector.y);
+                if (edgeLength>1.0e-8) {
+                    const double nx=-edgeVector.y/edgeLength;
+                    const double ny=edgeVector.x/edgeLength;
+                    const double distance=(rawDx*r.w)*nx+(rawDy*r.h)*ny;
+                    const double dx=nx*distance/r.w;
+                    const double dy=ny*distance/r.h;
+                    for (const int index : {draggingEdge,next}) {
+                        candidate[index].x+=dx;
+                        candidate[index].y+=dy;
+                    }
                 }
                 const Corners limited=constrainEdgeMove(
                     visible,candidate,draggingEdge);
