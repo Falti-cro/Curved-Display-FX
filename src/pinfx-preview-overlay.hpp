@@ -19,6 +19,7 @@ private:
  void createOverlay();
  void updateOverlayGeometry();
  void updateVisibility();
+ bool eventFilter(QObject *watched, QEvent *event) override;
  QTimer scanTimer;
  QPointer<QWidget> preview;
  QPointer<QWidget> overlay;
