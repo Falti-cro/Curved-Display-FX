@@ -89,9 +89,6 @@ Corners constrainCornerMove(const Corners &from, const Corners &candidate,
     if (isValidQuad(candidate))
         return candidate;
 
-    // Find the furthest valid point along this drag segment. This keeps the
-    // motion continuous and stops precisely before the quad becomes concave,
-    // self-intersecting, degenerate, or changes orientation.
     double low=0.0, high=1.0;
     Corners best=from;
     for (int iteration=0; iteration<28; ++iteration) {
@@ -101,6 +98,34 @@ Corners constrainCornerMove(const Corners &from, const Corners &candidate,
             (candidate[movedCorner].x-from[movedCorner].x)*t;
         test[movedCorner].y=from[movedCorner].y+
             (candidate[movedCorner].y-from[movedCorner].y)*t;
+        if (isValidQuad(test)) {
+            low=t;
+            best=test;
+        } else {
+            high=t;
+        }
+    }
+    return best;
+}
+
+Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
+                          int edge)
+{
+    if (isValidQuad(candidate))
+        return candidate;
+
+    const int next=(edge+1)%4;
+    double low=0.0, high=1.0;
+    Corners best=from;
+    for (int iteration=0; iteration<28; ++iteration) {
+        const double t=(low+high)*0.5;
+        Corners test=from;
+        for (const int index : {edge,next}) {
+            test[index].x=from[index].x+
+                (candidate[index].x-from[index].x)*t;
+            test[index].y=from[index].y+
+                (candidate[index].y-from[index].y)*t;
+        }
         if (isValidQuad(test)) {
             low=t;
             best=test;
@@ -230,6 +255,16 @@ void circle(const Vec2 &center, double radius)
                       center.y + std::sin(a1) * radius};
         triangle(center, p0, p1);
     }
+}
+
+void square(const Vec2 &center, double halfSize)
+{
+    const Vec2 tl{center.x-halfSize, center.y-halfSize};
+    const Vec2 tr{center.x+halfSize, center.y-halfSize};
+    const Vec2 br{center.x+halfSize, center.y+halfSize};
+    const Vec2 bl{center.x-halfSize, center.y+halfSize};
+    triangle(tl,tr,br);
+    triangle(tl,br,bl);
 }
 
 
@@ -565,6 +600,23 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
             for (const Vec2 &p : points)
                 circle(p, 5.5);
         });
+
+        const Vec2 edgeMidpoints[4] = {
+            {(points[0].x+points[1].x)*0.5, (points[0].y+points[1].y)*0.5},
+            {(points[1].x+points[2].x)*0.5, (points[1].y+points[2].y)*0.5},
+            {(points[2].x+points[3].x)*0.5, (points[2].y+points[3].y)*0.5},
+            {(points[3].x+points[0].x)*0.5, (points[3].y+points[0].y)*0.5}
+        };
+        vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
+        drawSolid(solid, colorParam, color, [&] {
+            for (const Vec2 &p : edgeMidpoints)
+                square(p, 6.5);
+        });
+        vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
+        drawSolid(solid, colorParam, color, [&] {
+            for (const Vec2 &p : edgeMidpoints)
+                square(p, 4.5);
+        });
     }
     gs_blend_state_pop();
     gs_matrix_pop();
@@ -656,7 +708,39 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 
         if (hit >= 0) {
             draggingCorner = hit;
+            draggingEdge = -1;
             draggingWhole = false;
+            displayWidget->grabMouse();
+            obs_source_release(source);
+            obs_source_release(filter);
+            mouse->accept();
+            return true;
+        }
+
+        int edgeHit = -1;
+        best = 12.0*dpr*12.0*dpr;
+        for (int i=0;i<4;++i) {
+            const Vec2 midpoint{
+                (visibleCorners[i].x+visibleCorners[(i+1)%4].x)*0.5,
+                (visibleCorners[i].y+visibleCorners[(i+1)%4].y)*0.5
+            };
+            const double dx=midpoint.x-px, dy=midpoint.y-py;
+            const double distance=dx*dx+dy*dy;
+            if (distance<best) {
+                best=distance;
+                edgeHit=i;
+            }
+        }
+        if (edgeHit >= 0) {
+            draggingCorner = -1;
+            draggingEdge = edgeHit;
+            draggingWhole = false;
+            dragStartCorners = {{corners[0].x, corners[0].y,
+                                 corners[1].x, corners[1].y,
+                                 corners[2].x, corners[2].y,
+                                 corners[3].x, corners[3].y}};
+            dragStartX = (px-r.x)/r.w;
+            dragStartY = (py-r.y)/r.h;
             displayWidget->grabMouse();
             obs_source_release(source);
             obs_source_release(filter);
@@ -685,7 +769,8 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         return false;
     }
 
-    if (event->type() == QEvent::MouseMove && (draggingCorner >= 0 || draggingWhole)) {
+    if (event->type() == QEvent::MouseMove &&
+        (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         obs_source_t *filter = nullptr;
         obs_source_t *source = nullptr;
@@ -767,6 +852,52 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             writeCorners(filter, moved);
             if (displayWidget)
                 displayWidget->update();
+        } else if (r.w > 0.0 && r.h > 0.0 && draggingEdge >= 0) {
+            const Corners corners = readCorners(filter);
+            const double currentX = (mouse->position().x()*dpr-r.x)/r.w;
+            const double currentY = (mouse->position().y()*dpr-r.y)/r.h;
+            const double dx = currentX-dragStartX;
+            const double dy = currentY-dragStartY;
+            const double inset=(1.0-zoom)*0.5;
+            const Point inner[4]={
+                {inset,inset},{1.0-inset,inset},
+                {1.0-inset,1.0-inset},{inset,1.0-inset}
+            };
+            Corners startCorners{}, visible{}, candidate{};
+            for (int i=0;i<4;++i)
+                startCorners[i]={dragStartCorners[i*2],dragStartCorners[i*2+1]};
+            double startHomography[8];
+            if (solveHomography(startCorners,startHomography)) {
+                for (int i=0;i<4;++i) {
+                    const Point p=mapPoint(startHomography,inner[i].x,inner[i].y);
+                    visible[i]={p.x,p.y};
+                }
+                candidate=visible;
+                const int next=(draggingEdge+1)%4;
+                for (const int index : {draggingEdge,next}) {
+                    candidate[index].x+=dx;
+                    candidate[index].y+=dy;
+                }
+                const Corners limited=constrainEdgeMove(
+                    visible,candidate,draggingEdge);
+                Point src[4],dst[4];
+                for (int i=0;i<4;++i) {
+                    src[i]=inner[i];
+                    dst[i]={limited[i].x,limited[i].y};
+                }
+                double adjusted[8];
+                if (solveHomographyFromPoints(src,dst,adjusted)) {
+                    const Point unit[4]={{0,0},{1,0},{1,1},{0,1}};
+                    Corners updated{};
+                    for (int i=0;i<4;++i) {
+                        const Point p=mapPoint(adjusted,unit[i].x,unit[i].y);
+                        updated[i]={p.x,p.y};
+                    }
+                    writeCorners(filter,updated);
+                }
+            }
+            if (displayWidget)
+                displayWidget->update();
         } else if (r.w > 0.0 && r.h > 0.0 && draggingCorner >= 0) {
             Corners corners = readCorners(filter);
             const double targetX = std::clamp((mouse->position().x()*dpr-r.x)/r.w,0.0,1.0);
@@ -820,10 +951,12 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
 
-    if (event->type() == QEvent::MouseButtonRelease && (draggingCorner >= 0 || draggingWhole)) {
+    if (event->type() == QEvent::MouseButtonRelease &&
+        (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton) {
             draggingCorner = -1;
+            draggingEdge = -1;
             draggingWhole = false;
             if (displayWidget)
                 displayWidget->releaseMouse();

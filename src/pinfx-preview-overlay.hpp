@@ -40,6 +40,7 @@ private:
     obs_display_t *displayHandle = nullptr;
     bool editMode = false;
     int draggingCorner = -1;
+    int draggingEdge = -1;
     bool draggingWhole = false;
     std::array<double, 8> dragStartCorners{};
     double dragStartX = 0.0;
