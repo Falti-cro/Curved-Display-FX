@@ -768,6 +768,11 @@ void drawYellowLinesAA(gs_texrender_t *&render, uint32_t width, uint32_t height,
     samplerInfo.address_u = GS_ADDRESS_CLAMP;
     samplerInfo.address_v = GS_ADDRESS_CLAMP;
     gs_samplerstate_t *sampler = gs_samplerstate_create(&samplerInfo);
+    gs_viewport_push();
+    gs_projection_push();
+    gs_matrix_push();
+    gs_set_viewport(0, 0, (int)width, (int)height);
+    gs_ortho(0.0f, (float)width, 0.0f, (float)height, -100.0f, 100.0f);
     gs_effect_set_texture(imageParam, texture);
     gs_effect_set_float(multiplierParam, 1.0f);
     if (sampler)
@@ -777,6 +782,9 @@ void drawYellowLinesAA(gs_texrender_t *&render, uint32_t width, uint32_t height,
     while (gs_effect_loop(effect, "Draw"))
         gs_draw_sprite(texture, 0, width, height);
     gs_blend_state_pop();
+    gs_matrix_pop();
+    gs_projection_pop();
+    gs_viewport_pop();
     if (sampler)
         gs_samplerstate_destroy(sampler);
 }
