@@ -28,6 +28,8 @@ struct PinFXFilter {
     std::atomic_bool stateSent{false};
     std::array<float,8> corners{{0,0,1,0,1,1,0,1}};
     float zoom=1.0f;
+    bool processedFrame=false;
+    enum gs_color_space space=GS_CS_SRGB;
     std::atomic_uint64_t renderFrames{0};
     std::atomic_uint64_t renderFailures{0};
 };
@@ -122,164 +124,147 @@ void addVertex(double x,double y,double u,double v){
     gs_vertex2f((float)x,(float)y);
 }
 
-void pinfx_filter_video_render(void*data,gs_effect_t*){
-    auto*c=static_cast<PinFXFilter*>(data);
-    const uint64_t frame=c->renderFrames.fetch_add(1)+1;
-    const bool trace=(frame<=5 || frame%120==0);
-    const char *filterName=obs_source_get_name(c->filterSource);
-    obs_source_t*parent=obs_filter_get_parent(c->filterSource);
-    const bool edit=c->editMode.load();
-    if(parent){
-        obs_source_t*old=c->lastParent.exchange(parent);
-        bool oldEdit=c->lastEditMode.exchange(edit);
-        bool sent=c->stateSent.exchange(true);
-        if(!sent||old!=parent||oldEdit!=edit){
-            blog(LOG_INFO,"[3D PinFX][TARGET] filter='%s' parent='%s' edit=%d",
-                 filterName,obs_source_get_name(parent),(int)edit);
-            queue_overlay_target(parent,edit,false);
+const char *pinfx_get_tech_name_and_multiplier(enum gs_color_space currentSpace,
+                                                     enum gs_color_space sourceSpace,
+                                                     float *multiplier)
+{
+    const char *technique = "Draw";
+    *multiplier = 1.0f;
+    switch (sourceSpace) {
+    case GS_CS_SRGB:
+    case GS_CS_SRGB_16F:
+        if (currentSpace == GS_CS_709_SCRGB) {
+            technique = "DrawMultiply";
+            *multiplier = obs_get_video_sdr_white_level() / 80.0f;
+        }
+        break;
+    case GS_CS_709_EXTENDED:
+        switch (currentSpace) {
+        case GS_CS_SRGB:
+        case GS_CS_SRGB_16F: technique = "DrawTonemap"; break;
+        case GS_CS_709_SCRGB:
+            technique = "DrawMultiply";
+            *multiplier = obs_get_video_sdr_white_level() / 80.0f;
+            break;
+        default: break;
+        }
+        break;
+    case GS_CS_709_SCRGB:
+        switch (currentSpace) {
+        case GS_CS_SRGB:
+        case GS_CS_SRGB_16F:
+            technique = "DrawMultiplyTonemap";
+            *multiplier = 80.0f / obs_get_video_sdr_white_level();
+            break;
+        case GS_CS_709_EXTENDED:
+            technique = "DrawMultiply";
+            *multiplier = 80.0f / obs_get_video_sdr_white_level();
+            break;
+        default: break;
         }
     }
-    obs_source_t*target=obs_filter_get_target(c->filterSource);
-    const uint32_t w=target?obs_source_get_base_width(target):0;
-    const uint32_t h=target?obs_source_get_base_height(target):0;
-    if(trace) blog(LOG_INFO,"[3D PinFX][RENDER %llu] filter='%s' parent='%s' target='%s' targetSize=%ux%u edit=%d zoom=%.3f",
-        (unsigned long long)frame,filterName,parent?obs_source_get_name(parent):"(null)",
-        target?obs_source_get_name(target):"(null)",w,h,(int)edit,c->zoom);
-    auto fail=[&](const char *stage,const char *detail){
-        const uint64_t n=c->renderFailures.fetch_add(1)+1;
-        if(n<=20 || n%120==0)
-            blog(LOG_ERROR,"[3D PinFX][RENDER-FAIL] frame=%llu failure=%llu stage=%s detail=%s",
-                 (unsigned long long)frame,(unsigned long long)n,stage,detail);
+    return technique;
+}
+
+// Direct port of Exeldro's effect_3d_draw_frame().
+void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
+{
+    const enum gs_color_space currentSpace = gs_get_color_space();
+    float multiplier;
+    const char *technique =
+        pinfx_get_tech_name_and_multiplier(currentSpace, c->space, &multiplier);
+    gs_effect_t *effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+    gs_texture_t *tex = gs_texrender_get_texture(c->render);
+    if (!tex)
+        return;
+
+    gs_blend_state_push();
+    gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA,
+                               GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+    const bool previous = gs_framebuffer_srgb_enabled();
+    gs_enable_framebuffer_srgb(true);
+    gs_effect_set_texture_srgb(gs_effect_get_param_by_name(effect, "image"), tex);
+    gs_effect_set_float(gs_effect_get_param_by_name(effect, "multiplier"), multiplier);
+    while (gs_effect_loop(effect, technique))
+        gs_draw_sprite(tex, 0, w, h);
+    gs_enable_framebuffer_srgb(previous);
+    gs_blend_state_pop();
+}
+
+// Direct port of Exeldro's effect_3d_video_render(): identity transform only.
+void pinfx_filter_video_render(void *data, gs_effect_t *eff)
+{
+    UNUSED_PARAMETER(eff);
+    auto *c = static_cast<PinFXFilter *>(data);
+    obs_source_t *target = obs_filter_get_target(c->filterSource);
+    obs_source_t *parent = obs_filter_get_parent(c->filterSource);
+    const uint32_t baseWidth = obs_source_get_base_width(target);
+    const uint32_t baseHeight = obs_source_get_base_height(target);
+    if (!baseWidth || !baseHeight || !target || !parent) {
         obs_source_skip_video_filter(c->filterSource);
-    };
-    if(!target||!w||!h){fail("input","filter target is null or has zero dimensions");return;}
-    // Match Exeldro's proven 3D Effect render setup: preserve source color space,
-    // disable blending while capturing the source, then draw through OBS' base effect.
+        return;
+    }
+    if (c->processedFrame) {
+        pinfx_draw_frame(c, baseWidth, baseHeight);
+        return;
+    }
+
     const enum gs_color_space preferredSpaces[] = {
-        GS_CS_SRGB, GS_CS_SRGB_16F, GS_CS_709_EXTENDED
+        GS_CS_SRGB, GS_CS_SRGB_16F, GS_CS_709_EXTENDED,
     };
-    const enum gs_color_space sourceSpace =
+    const enum gs_color_space space =
         obs_source_get_color_space(target, OBS_COUNTOF(preferredSpaces), preferredSpaces);
-    const enum gs_color_format sourceFormat = gs_get_format_from_space(sourceSpace);
-    if(!c->render || gs_texrender_get_format(c->render)!=sourceFormat){
-        if(c->render) gs_texrender_destroy(c->render);
-        c->render=gs_texrender_create(sourceFormat,GS_ZS_NONE);
-        if(!c->render){fail("texrender-create","gs_texrender_create returned null");return;}
-        blog(LOG_INFO,"[3D PinFX][GPU] created texrender=%p format=%d colorspace=%d",
-             c->render,(int)sourceFormat,(int)sourceSpace);
+    const enum gs_color_format format = gs_get_format_from_space(space);
+    if (!c->render || gs_texrender_get_format(c->render) != format) {
+        if (c->render)
+            gs_texrender_destroy(c->render);
+        c->render = gs_texrender_create(format, GS_ZS_NONE);
     } else {
         gs_texrender_reset(c->render);
     }
-    if(!gs_texrender_begin_with_color_space(c->render,w,h,sourceSpace)){
-        fail("texrender-begin","gs_texrender_begin_with_color_space returned false");return;
-    }
-    // Exeldro's source-capture path, kept in its original order:
-    // transparent texrender, normalized orthographic projection, then
-    // translate(-1,-1) and scale(2/w,2/h) before rendering the source.
-    gs_viewport_push();
-    gs_matrix_push();
-    gs_blend_state_push();
-    gs_reset_blend_state();
-    gs_enable_blending(false);
-    gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
 
-    const float fw = (float)w;
-    const float fh = (float)h;
-    struct vec4 clear_color;
-    vec4_zero(&clear_color);
-    gs_clear(GS_CLEAR_COLOR, &clear_color, 0.0f, 0);
+    if (c->render &&
+        gs_texrender_begin_with_color_space(c->render, baseWidth, baseHeight, space)) {
+        gs_viewport_push();
+        gs_matrix_push();
+        gs_blend_state_push();
+        gs_reset_blend_state();
+        gs_enable_blending(false);
+        gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
 
-    gs_ortho(-1.0f, 1.0f, -1.0f, 1.0f,
-             -(float)(1 << 22), (float)(1 << 22));
-    const double zoom=std::clamp((double)c->zoom,0.1,1.0);
+        const float w = (float)baseWidth;
+        const float h = (float)baseHeight;
+        struct vec4 clearColor;
+        const uint32_t parentFlags = obs_source_get_output_flags(target);
+        const bool customDraw = (parentFlags & OBS_SOURCE_CUSTOM_DRAW) != 0;
+        const bool async = (parentFlags & OBS_SOURCE_ASYNC) != 0;
+        vec4_zero(&clearColor);
+        gs_clear(GS_CLEAR_COLOR, &clearColor, 0.0f, 0);
 
-    // Keep Exeldro's normalization intact and insert centered zoom in
-    // source-pixel coordinates before the source is rendered.
-    gs_matrix_translate3f(-1.0f, -1.0f, 0.0f);
-    gs_matrix_scale3f(2.0f/fw, 2.0f/fh, 1.0f);
-    gs_matrix_translate3f(fw*0.5f, fh*0.5f, 0.0f);
-    gs_matrix_scale3f((float)zoom, (float)zoom, 1.0f);
-    gs_matrix_translate3f(-fw*0.5f, -fh*0.5f, 0.0f);
-    const uint32_t targetFlags=obs_source_get_output_flags(target);
-    const bool customDraw=(targetFlags&OBS_SOURCE_CUSTOM_DRAW)!=0;
-    const bool asyncSource=(targetFlags&OBS_SOURCE_ASYNC)!=0;
-    if(target==parent && !customDraw && !asyncSource)
-        obs_source_default_render(target);
-    else
-        obs_source_video_render(target);
-    gs_blend_state_pop();
-    gs_matrix_pop();
-    gs_viewport_pop();
-    gs_texrender_end(c->render);
-    gs_texture_t*tex=gs_texrender_get_texture(c->render);
-    if(!tex){fail("texrender-texture","gs_texrender_get_texture returned null");return;}
-    if(trace)blog(LOG_INFO,"[3D PinFX][GPU] source texture=%p size=%ux%u",tex,w,h);
-    double homography[8];
-    if(!solveHomography(c->corners,homography)){fail("homography","corner coordinates produce a singular matrix");return;}
-    gs_effect_t*effect=obs_get_base_effect(OBS_EFFECT_DEFAULT);
-    if(!effect){fail("effect","obs_get_base_effect returned null");return;}
-    gs_eparam_t*image=gs_effect_get_param_by_name(effect,"image");
-    if(!image){fail("effect-param","base effect has no parameter named image");return;}
-    if(trace)blog(LOG_INFO,"[3D PinFX][EFFECT] effect=%p imageParam=%p technique=Draw",effect,image);
-    gs_viewport_push();gs_projection_push();gs_matrix_push();
-    gs_ortho(0.0f,(float)w,0.0f,(float)h,-100.0f,100.0f);
-    gs_set_viewport(0,0,(int)w,(int)h);
-    const enum gs_color_space currentSpace=gs_get_color_space();
-    float multiplier=1.0f;
-    const char *technique="Draw";
-    if(sourceSpace==GS_CS_SRGB || sourceSpace==GS_CS_SRGB_16F){
-        if(currentSpace==GS_CS_709_SCRGB){
-            technique="DrawMultiply";
-            multiplier=obs_get_video_sdr_white_level()/80.0f;
-        }
-    } else if(sourceSpace==GS_CS_709_EXTENDED){
-        if(currentSpace==GS_CS_SRGB || currentSpace==GS_CS_SRGB_16F)
-            technique="DrawTonemap";
-        else if(currentSpace==GS_CS_709_SCRGB){
-            technique="DrawMultiply";
-            multiplier=obs_get_video_sdr_white_level()/80.0f;
-        }
-    } else if(sourceSpace==GS_CS_709_SCRGB){
-        if(currentSpace==GS_CS_SRGB || currentSpace==GS_CS_SRGB_16F){
-            technique="DrawMultiplyTonemap";
-            multiplier=80.0f/obs_get_video_sdr_white_level();
-        } else if(currentSpace==GS_CS_709_EXTENDED){
-            technique="DrawMultiply";
-            multiplier=80.0f/obs_get_video_sdr_white_level();
-        }
+        gs_ortho(-1.0f, 1.0f, -1.0f, 1.0f,
+                 -(float)(1 << 22), (float)(1 << 22));
+        gs_matrix_translate3f(-1.0f, -1.0f, 0.0f);
+        gs_matrix_scale3f(2.0f / w, 2.0f / h, 1.0f);
+
+        if (target == parent && !customDraw && !async)
+            obs_source_default_render(target);
+        else
+            obs_source_video_render(target);
+
+        gs_blend_state_pop();
+        gs_matrix_pop();
+        gs_viewport_pop();
+        gs_texrender_end(c->render);
+        c->space = space;
+        c->processedFrame = true;
     }
-    gs_blend_state_push();
-    gs_blend_function_separate(GS_BLEND_ONE,GS_BLEND_INVSRCALPHA,GS_BLEND_ONE,GS_BLEND_INVSRCALPHA);
-    const bool previousSrgb=gs_framebuffer_srgb_enabled();
-    gs_enable_framebuffer_srgb(true);
-    gs_effect_set_texture_srgb(image,tex);
-    gs_effect_set_float(gs_effect_get_param_by_name(effect,"multiplier"),multiplier);
-    constexpr int divisions=32;
-    uint64_t passes=0;
-    while(gs_effect_loop(effect,technique)){
-        passes++;gs_render_start(true);
-        for(int y=0;y<divisions;y++)for(int x=0;x<divisions;x++){
-            const double u0=(double)x/divisions,u1=(double)(x+1)/divisions;
-            const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
-            const Point p00=mapPoint(homography,u0,v0),p10=mapPoint(homography,u1,v0);
-            const Point p11=mapPoint(homography,u1,v1),p01=mapPoint(homography,u0,v1);
-            // Match gs_draw_sprite's normal (unflipped) texture coordinates.
-            addVertex(p00.x*w,p00.y*h,u0,v0);
-            addVertex(p10.x*w,p10.y*h,u1,v0);
-            addVertex(p11.x*w,p11.y*h,u1,v1);
-            addVertex(p00.x*w,p00.y*h,u0,v0);
-            addVertex(p11.x*w,p11.y*h,u1,v1);
-            addVertex(p01.x*w,p01.y*h,u0,v1);
-        }
-        gs_render_stop(GS_TRIS);
-    }
-    gs_matrix_pop();gs_projection_pop();gs_viewport_pop();
-    gs_enable_framebuffer_srgb(previousSrgb);
-    gs_blend_state_pop();
-    if(trace||passes!=1)blog(passes==1?LOG_INFO:LOG_WARNING,
-        "[3D PinFX][DRAW] frame=%llu effectPasses=%llu triangles=%d vertices=%d zoom=%.3f",
-        (unsigned long long)frame,(unsigned long long)passes,divisions*divisions*2,divisions*divisions*6,c->zoom);
-    if(passes==0)fail("effect-loop","gs_effect_loop(Draw) produced zero passes");
+    pinfx_draw_frame(c, baseWidth, baseHeight);
+}
+
+void pinfx_filter_video_tick(void *data, float seconds)
+{
+    UNUSED_PARAMETER(seconds);
+    static_cast<PinFXFilter *>(data)->processedFrame = false;
 }
 obs_source_info pinfx_filter_info={};
 }
@@ -288,7 +273,7 @@ bool obs_module_load(void){
     pinfx_filter_info.id="3d_pinfx_filter";pinfx_filter_info.type=OBS_SOURCE_TYPE_FILTER;pinfx_filter_info.output_flags=OBS_SOURCE_VIDEO;
     pinfx_filter_info.get_name=pinfx_filter_name;pinfx_filter_info.create=pinfx_filter_create;pinfx_filter_info.destroy=pinfx_filter_destroy;
     pinfx_filter_info.get_properties=pinfx_filter_properties;pinfx_filter_info.get_defaults=pinfx_filter_defaults;
-    pinfx_filter_info.update=pinfx_filter_update;pinfx_filter_info.video_render=pinfx_filter_video_render;pinfx_filter_info.filter_remove=pinfx_filter_remove;
+    pinfx_filter_info.update=pinfx_filter_update;pinfx_filter_info.video_render=pinfx_filter_video_render;pinfx_filter_info.video_tick=pinfx_filter_video_tick;pinfx_filter_info.filter_remove=pinfx_filter_remove;
     obs_register_source(&pinfx_filter_info);blog(LOG_INFO,"[3d-pinfx] Filter registered (build %s)",PLUGIN_BUILD_VERSION);
     previewOverlay=new PinFXPreviewOverlay(QApplication::instance());previewOverlay->start();return true;
 }
