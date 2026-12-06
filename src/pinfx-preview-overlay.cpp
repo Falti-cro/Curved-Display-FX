@@ -315,9 +315,10 @@ void lineAA(const Vec2 &a, const Vec2 &b, double width)
     const Vec2 aro{a.x-nx*(half+1.0),a.y-ny*(half+1.0)};
     const Vec2 bro{b.x-nx*(half+1.0),b.y-ny*(half+1.0)};
 
-    // Solid center.
-    triangle(al,bl,br);
-    triangle(al,br,ar);
+    // Solid center: every vertex must have a matching color entry
+    // because this batch also contains per-vertex alpha fringe vertices.
+    coloredVertex(al,0xFFFFFFFF); coloredVertex(bl,0xFFFFFFFF); coloredVertex(br,0xFFFFFFFF);
+    coloredVertex(al,0xFFFFFFFF); coloredVertex(br,0xFFFFFFFF); coloredVertex(ar,0xFFFFFFFF);
 
     // Positive-side fringe: opaque at the stroke edge, transparent outside.
     coloredVertex(al,0xFFFFFFFF); coloredVertex(bl,0xFFFFFFFF); coloredVertex(blo,0x00FFFFFF);
