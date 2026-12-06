@@ -91,7 +91,7 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     if(!c->render)c->render=gs_texrender_create(GS_RGBA,GS_ZS_NONE);
     gs_texrender_reset(c->render);
     if(!gs_texrender_begin(c->render,w,h)){obs_source_skip_video_filter(c->filterSource);return;}
-    gs_blend_state_push();gs_reset_blend_state();gs_clear(GS_CLEAR_COLOR,vec4_zero(),0.0f,0);
+    gs_blend_state_push();gs_reset_blend_state();struct vec4 clearColor;vec4_zero(&clearColor);gs_clear(GS_CLEAR_COLOR,&clearColor,0.0f,0);
     obs_source_video_render(target);
     gs_blend_state_pop();gs_texrender_end(c->render);
     gs_texture_t*tex=gs_texrender_get_texture(c->render);if(!tex)return;
