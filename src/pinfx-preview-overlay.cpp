@@ -332,22 +332,21 @@ void PinFXPreviewOverlay::drawPreview(void *data, uint32_t cx, uint32_t cy)
 void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 {
     obs_source_t *filter = nullptr;
+    obs_source_t *source = nullptr;
     bool enabled = false;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
         enabled = editMode;
         if (filterSource)
             filter = obs_source_get_ref(filterSource);
+        if (targetSource)
+            source = obs_source_get_ref(targetSource);
     }
-    if (!enabled || !filter || !cx || !cy) {
+    if (!enabled || !filter || !source || !cx || !cy) {
+        if (source)
+            obs_source_release(source);
         if (filter)
             obs_source_release(filter);
-        return;
-    }
-
-    obs_source_t *source = obs_filter_get_target(filter);
-    if (!source) {
-        obs_source_release(filter);
         return;
     }
 
@@ -436,23 +435,29 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             return false;
 
         obs_source_t *filter = nullptr;
+        obs_source_t *source = nullptr;
         {
             std::lock_guard<std::mutex> lock(stateMutex);
             if (filterSource)
                 filter = obs_source_get_ref(filterSource);
+            if (targetSource)
+                source = obs_source_get_ref(targetSource);
         }
-        if (!filter)
+        if (!filter || !source) {
+            if (filter)
+                obs_source_release(filter);
+            if (source)
+                obs_source_release(source);
             return false;
+        }
 
         const double dpr = displayWidget->devicePixelRatioF();
         const double px = mouse->position().x() * dpr;
         const double py = mouse->position().y() * dpr;
         const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
         const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
-        obs_source_t *source = obs_filter_get_target(filter);
-        const Rect r = source
-            ? fittedImageRect(obs_source_get_width(source), obs_source_get_height(source), dw, dh)
-            : Rect{};
+        const Rect r = fittedImageRect(obs_source_get_width(source),
+                                       obs_source_get_height(source), dw, dh);
         const Corners corners = readCorners(filter);
 
         double best = 17.0 * dpr * 17.0 * dpr;
@@ -469,8 +474,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             }
         }
 
-        if (source)
-            obs_source_release(source);
+        obs_source_release(source);
         obs_source_release(filter);
 
         if (hit >= 0) {
@@ -485,33 +489,38 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
     if (event->type() == QEvent::MouseMove && draggingCorner >= 0) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         obs_source_t *filter = nullptr;
+        obs_source_t *source = nullptr;
         {
             std::lock_guard<std::mutex> lock(stateMutex);
             if (filterSource)
                 filter = obs_source_get_ref(filterSource);
+            if (targetSource)
+                source = obs_source_get_ref(targetSource);
         }
-        if (!filter)
+        if (!filter || !source) {
+            if (filter)
+                obs_source_release(filter);
+            if (source)
+                obs_source_release(source);
             return true;
+        }
 
         const double dpr = displayWidget->devicePixelRatioF();
         const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
         const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
-        obs_source_t *source = obs_filter_get_target(filter);
-        if (source) {
-            const Rect r = fittedImageRect(obs_source_get_width(source),
-                                           obs_source_get_height(source), dw, dh);
-            if (r.w > 0.0 && r.h > 0.0) {
-                Corners corners = readCorners(filter);
-                corners[draggingCorner].x = std::clamp(
-                    (mouse->position().x() * dpr - r.x) / r.w, 0.0, 1.0);
-                corners[draggingCorner].y = std::clamp(
-                    (mouse->position().y() * dpr - r.y) / r.h, 0.0, 1.0);
-                writeCorners(filter, corners);
-                if (displayWidget)
-                    displayWidget->update();
-            }
-            obs_source_release(source);
+        const Rect r = fittedImageRect(obs_source_get_width(source),
+                                       obs_source_get_height(source), dw, dh);
+        if (r.w > 0.0 && r.h > 0.0) {
+            Corners corners = readCorners(filter);
+            corners[draggingCorner].x = std::clamp(
+                (mouse->position().x() * dpr - r.x) / r.w, 0.0, 1.0);
+            corners[draggingCorner].y = std::clamp(
+                (mouse->position().y() * dpr - r.y) / r.h, 0.0, 1.0);
+            writeCorners(filter, corners);
+            if (displayWidget)
+                displayWidget->update();
         }
+        obs_source_release(source);
         obs_source_release(filter);
         mouse->accept();
         return true;
