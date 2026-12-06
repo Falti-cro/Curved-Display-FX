@@ -79,6 +79,32 @@ QPoint pointInCanvas(const QPointF &point, const QRect &rect)
                   rect.y() + qRound(point.y() * rect.height()));
 }
 
+void logNativeWindow(const char *tag, HWND hwnd)
+{
+    if (!hwnd) {
+        blog(LOG_INFO, "[3d-pinfx] HWND %s hwnd=NULL", tag);
+        return;
+    }
+
+    RECT r{};
+    GetWindowRect(hwnd, &r);
+    const HWND owner = GetWindow(hwnd, GW_OWNER);
+    const HWND previous = GetWindow(hwnd, GW_HWNDPREV);
+    const HWND next = GetWindow(hwnd, GW_HWNDNEXT);
+    const HWND rootOwner = GetAncestor(hwnd, GA_ROOTOWNER);
+    const LONG_PTR style = GetWindowLongPtr(hwnd, GWL_STYLE);
+    const LONG_PTR exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+    DWORD processId = 0;
+    const DWORD threadId = GetWindowThreadProcessId(hwnd, &processId);
+    blog(LOG_INFO,
+         "[3d-pinfx] HWND %s hwnd=%p visible=%s rect=(%ld,%ld)-(%ld,%ld) owner=%p rootOwner=%p prev=%p next=%p style=0x%llX exStyle=0x%llX thread=%lu pid=%lu",
+         tag, hwnd, IsWindowVisible(hwnd) ? "true" : "false",
+         r.left, r.top, r.right, r.bottom, owner, rootOwner, previous, next,
+         static_cast<unsigned long long>(style),
+         static_cast<unsigned long long>(exStyle),
+         static_cast<unsigned long>(threadId), static_cast<unsigned long>(processId));
+}
+
 struct SelectionCheck {
     obs_source_t *target = nullptr;
     bool selected = false;
@@ -325,29 +351,67 @@ protected:
         return QWidget::nativeEvent(eventType, message, result);
     }
 
-    void paintEvent(QPaintEvent *) override
+    void paintEvent(QPaintEvent *event) override
     {
-        if (!points_ || width() <= 0 || height() <= 0)
+        static unsigned long long paintCount = 0;
+        ++paintCount;
+        const bool trace = paintCount <= 40 || paintCount % 100 == 0;
+        if (!points_ || width() <= 0 || height() <= 0 || canvasRect_.isEmpty()) {
+            if (trace)
+                blog(LOG_WARNING,
+                     "[3d-pinfx] PAINT SKIP count=%llu points=%s widget=%dx%d canvas=(%d,%d %dx%d)",
+                     paintCount, points_ ? "valid" : "null", width(), height(),
+                     canvasRect_.x(), canvasRect_.y(), canvasRect_.width(),
+                     canvasRect_.height());
             return;
+        }
 
         QPainter painter(this);
+        const bool painterActive = painter.isActive();
+        if (!painterActive) {
+            blog(LOG_ERROR,
+                 "[3d-pinfx] PAINT FAILED count=%llu QPainter inactive widget=%p",
+                 paintCount, this);
+            return;
+        }
+
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.setPen(QPen(QColor(255, 235, 0, 250), kLineWidth));
         painter.setBrush(Qt::NoBrush);
 
         const QRect area = canvasRect_;
-        for (int i = 0; i < 4; ++i) {
-            const QPoint a = pointInCanvas((*points_)[i], area);
-            const QPoint b = pointInCanvas((*points_)[(i + 1) % 4], area);
-            painter.drawLine(a, b);
+        std::array<QPoint, 4> mapped{};
+        for (int i = 0; i < 4; ++i)
+            mapped[i] = pointInCanvas((*points_)[i], area);
+
+        if (trace) {
+            const QRectF clip = painter.clipBoundingRect();
+            blog(LOG_INFO,
+                 "[3d-pinfx] PAINT BEGIN count=%llu widget=%p size=%dx%d dpr=%.3f eventRect=(%d,%d %dx%d) canvas=(%d,%d %dx%d) clip=(%.1f,%.1f %.1fx%.1f) active=%s engine=%d points=TL(%.4f,%.4f)/(%d,%d) TR(%.4f,%.4f)/(%d,%d) BR(%.4f,%.4f)/(%d,%d) BL(%.4f,%.4f)/(%d,%d)",
+                 paintCount, this, width(), height(), devicePixelRatioF(),
+                 event ? event->rect().x() : 0, event ? event->rect().y() : 0,
+                 event ? event->rect().width() : 0, event ? event->rect().height() : 0,
+                 area.x(), area.y(), area.width(), area.height(),
+                 clip.x(), clip.y(), clip.width(), clip.height(),
+                 painter.isActive() ? "true" : "false",
+                 int(painter.paintEngine() ? painter.paintEngine()->type() : QPaintEngine::User),
+                 (*points_)[0].x(), (*points_)[0].y(), mapped[0].x(), mapped[0].y(),
+                 (*points_)[1].x(), (*points_)[1].y(), mapped[1].x(), mapped[1].y(),
+                 (*points_)[2].x(), (*points_)[2].y(), mapped[2].x(), mapped[2].y(),
+                 (*points_)[3].x(), (*points_)[3].y(), mapped[3].x(), mapped[3].y());
         }
+
+        for (int i = 0; i < 4; ++i)
+            painter.drawLine(mapped[i], mapped[(i + 1) % 4]);
 
         painter.setPen(QPen(QColor(55, 45, 0), 1));
         painter.setBrush(QColor(255, 235, 0, 255));
-        for (const QPointF &point : *points_) {
-            const QPoint center = pointInCanvas(point, area);
+        for (const QPoint &center : mapped)
             painter.drawEllipse(center, kHandleRadius, kHandleRadius);
-        }
+
+        if (trace)
+            blog(LOG_INFO, "[3d-pinfx] PAINT END count=%llu active=%s",
+                 paintCount, painter.isActive() ? "true" : "false");
     }
 
     void mousePressEvent(QMouseEvent *event) override
@@ -616,9 +680,25 @@ void PinFXPreviewOverlay::updateOverlayGeometry()
 
     const QRect canvas = canvasRectFor(preview);
     const QPoint globalTopLeft = preview->mapToGlobal(QPoint(0, 0));
-    overlay->setGeometry(QRect(globalTopLeft, preview->size()));
+    const QRect previewGlobal(globalTopLeft, preview->size());
+    const qreal previewDpr = preview->devicePixelRatioF();
+    overlay->setGeometry(previewGlobal);
     auto *drawing = static_cast<DrawingOverlay *>(overlay.data());
     drawing->setCanvasRect(canvas);
+
+    const HWND previewHwnd = reinterpret_cast<HWND>(preview->winId());
+    const HWND overlayHwnd = reinterpret_cast<HWND>(overlay->winId());
+    blog(LOG_INFO,
+         "[3d-pinfx] GEOMETRY preview=%p class='%s' local=(%d,%d %dx%d) global=(%d,%d %dx%d) dpr=%.3f canvas=(%d,%d %dx%d) overlay=%p local=(%d,%d %dx%d) overlayGlobal=(%d,%d %dx%d)",
+         preview.data(), preview->metaObject()->className(),
+         preview->x(), preview->y(), preview->width(), preview->height(),
+         globalTopLeft.x(), globalTopLeft.y(), previewGlobal.width(), previewGlobal.height(),
+         double(previewDpr), canvas.x(), canvas.y(), canvas.width(), canvas.height(),
+         overlay.data(), overlay->x(), overlay->y(), overlay->width(), overlay->height(),
+         overlay->geometry().x(), overlay->geometry().y(),
+         overlay->geometry().width(), overlay->geometry().height());
+    logNativeWindow("PREVIEW", previewHwnd);
+    logNativeWindow("OVERLAY-GEOMETRY", overlayHwnd);
 }
 
 void PinFXPreviewOverlay::updateVisibility()
@@ -655,9 +735,38 @@ void PinFXPreviewOverlay::updateVisibility()
             if (filtersWindow && filtersWindow->isVisible()) {
                 const HWND overlayHwnd = reinterpret_cast<HWND>(overlay->winId());
                 const HWND filtersHwnd = reinterpret_cast<HWND>(filtersWindow->winId());
-                SetWindowPos(overlayHwnd, filtersHwnd, 0, 0, 0, 0,
-                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
-                             SWP_NOOWNERZORDER);
+                static HWND lastLoggedOverlay = nullptr;
+                static HWND lastLoggedFilters = nullptr;
+                const bool traceZOrder = overlayHwnd != lastLoggedOverlay ||
+                                         filtersHwnd != lastLoggedFilters;
+                if (traceZOrder) {
+                    logNativeWindow("ZORDER-BEFORE-OVERLAY", overlayHwnd);
+                    logNativeWindow("ZORDER-BEFORE-FILTERS", filtersHwnd);
+                }
+                SetLastError(ERROR_SUCCESS);
+                const BOOL positioned = SetWindowPos(
+                    overlayHwnd, filtersHwnd, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                const DWORD error = GetLastError();
+                if (traceZOrder) {
+                    blog(LOG_INFO,
+                         "[3d-pinfx] ZORDER SetWindowPos result=%s lastError=%lu overlay=%p insertAfterFilters=%p",
+                         positioned ? "true" : "false", static_cast<unsigned long>(error),
+                         overlayHwnd, filtersHwnd);
+                    logNativeWindow("ZORDER-AFTER-OVERLAY", overlayHwnd);
+                    logNativeWindow("ZORDER-AFTER-FILTERS", filtersHwnd);
+                    lastLoggedOverlay = overlayHwnd;
+                    lastLoggedFilters = filtersHwnd;
+                }
+            } else {
+                static bool missingFiltersLogged = false;
+                if (!missingFiltersLogged) {
+                    blog(LOG_WARNING,
+                         "[3d-pinfx] ZORDER skipped: filtersWindow=%p visible=%s",
+                         filtersWindow.data(),
+                         filtersWindow && filtersWindow->isVisible() ? "true" : "false");
+                    missingFiltersLogged = true;
+                }
             }
         }
     }
