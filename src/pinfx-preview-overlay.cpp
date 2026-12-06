@@ -574,15 +574,27 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         return;
     }
     const double inset = (1.0 - zoom) * 0.5;
+    // The outer frame follows the complete source canvas, independent of
+    // zoom. The yellow manipulation handles remain on the zoomed visible quad.
+    const Point canvasCorners[4] = {
+        mapPoint(homography, 0.0, 0.0),
+        mapPoint(homography, 1.0, 0.0),
+        mapPoint(homography, 1.0, 1.0),
+        mapPoint(homography, 0.0, 1.0)
+    };
     const Point imageCorners[4] = {
         mapPoint(homography, inset, inset),
         mapPoint(homography, 1.0-inset, inset),
         mapPoint(homography, 1.0-inset, 1.0-inset),
         mapPoint(homography, inset, 1.0-inset)
     };
-    Vec2 points[4];
-    for (int i=0;i<4;++i)
-        points[i] = {r.x + imageCorners[i].x*r.w, r.y + imageCorners[i].y*r.h};
+    Vec2 canvasPoints[4], points[4];
+    for (int i=0;i<4;++i) {
+        canvasPoints[i] = {r.x + canvasCorners[i].x*r.w,
+                           r.y + canvasCorners[i].y*r.h};
+        points[i] = {r.x + imageCorners[i].x*r.w,
+                     r.y + imageCorners[i].y*r.h};
+    }
 
     // Draw the editor guides directly at native display resolution.
     // Their geometry defines the actual pixel width; no intermediate target,
@@ -606,8 +618,8 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
             for (int i = 0; i < 4; ++i) {
-                lineBand(points[i], points[(i + 1) % 4], 0.0, 0.5, true);
-                lineBand(points[i], points[(i + 1) % 4], 0.0, 0.5, false);
+                lineBand(canvasPoints[i], canvasPoints[(i + 1) % 4], 0.0, 0.5, true);
+                lineBand(canvasPoints[i], canvasPoints[(i + 1) % 4], 0.0, 0.5, false);
             }
         });
 
@@ -618,9 +630,9 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
             vec4_set(&color, 1.0f, 0.80f, 0.10f, fringeAlpha[band]);
             drawSolid(solid, colorParam, color, [&] {
                 for (int i = 0; i < 4; ++i) {
-                    lineBand(points[i], points[(i + 1) % 4],
+                    lineBand(canvasPoints[i], canvasPoints[(i + 1) % 4],
                              inner, outer, true);
-                    lineBand(points[i], points[(i + 1) % 4],
+                    lineBand(canvasPoints[i], canvasPoints[(i + 1) % 4],
                              inner, outer, false);
                 }
             });
