@@ -164,6 +164,18 @@ void PinFXPreviewOverlay::start()
         scanTimer.start();
 }
 
+bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == preview && event->type() == QEvent::Resize && overlay) {
+        overlay->setGeometry(preview->rect());
+        overlay->raise();
+        blog(LOG_INFO, "[3d-pinfx] Preview resized: %dx%d",
+             preview->width(), preview->height());
+    }
+
+    return QObject::eventFilter(watched, event);
+}
+
 void PinFXPreviewOverlay::findPreview()
 {
     if (overlay && preview)
@@ -178,6 +190,7 @@ void PinFXPreviewOverlay::findPreview()
                 continue;
 
             preview = widget;
+            widget->installEventFilter(this);
             overlay = new PinFXOverlayWidget(widget);
             overlay->setGeometry(widget->rect());
             overlay->show();
