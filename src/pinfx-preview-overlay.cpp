@@ -199,7 +199,7 @@ void lineBand(const Vec2 &a, const Vec2 &b, double innerOffset,
     const Vec2 outerA{a.x + nx * outerOffset, a.y + ny * outerOffset};
     const Vec2 outerB{b.x + nx * outerOffset, b.y + ny * outerOffset};
 
-    gs_color(0xFFFFFFFF);
+    // triangle() supplies exactly one colour for each of its vertices.
     triangle(innerA, innerB, outerB);
     gs_color(0xFFFFFFFF);
     vertex(innerA.x, innerA.y);
