@@ -492,7 +492,7 @@ void PinFXPreviewOverlay::tick()
     bool filterChanged = false;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
-        if (filterSource != foundFilter) {
+        if (!filterSource || !obs_weak_source_references_source(filterSource, foundFilter)) {
             if (filterSource) obs_weak_source_release(filterSource);
             filterSource = obs_source_get_weak_source(foundFilter);
             filterChanged = true;
