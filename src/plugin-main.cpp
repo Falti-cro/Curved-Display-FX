@@ -16,12 +16,18 @@ const char *pinfx_filter_name(void *) { return "3D PinFX"; }
 void *pinfx_filter_create(obs_data_t *settings,obs_source_t *source)
 {
  auto *f=new PinFXFilter{obs_source_get_ref(source)};
- if(previewOverlay)previewOverlay->setEditTarget(source,obs_data_get_bool(settings,"edit_mode"));
+ const bool edit=obs_data_get_bool(settings,"edit_mode");
+ blog(LOG_INFO,"[3d-pinfx] FILTER CREATE source='%s' ptr=%p edit_mode=%s",
+      obs_source_get_name(source),source,edit?"true":"false");
+ if(previewOverlay)previewOverlay->setEditTarget(source,edit);
+ else blog(LOG_WARNING,"[3d-pinfx] FILTER CREATE: preview overlay controller is null");
  return f;
 }
 void pinfx_filter_destroy(void *data)
 {
  auto *f=static_cast<PinFXFilter*>(data);
+ blog(LOG_INFO,"[3d-pinfx] FILTER DESTROY source='%s' ptr=%p",
+      f->parentSource?obs_source_get_name(f->parentSource):"(null)",f->parentSource);
  if(previewOverlay)previewOverlay->clearEditTarget(f->parentSource);
  obs_source_release(f->parentSource);delete f;
 }
@@ -38,7 +44,11 @@ void pinfx_filter_defaults(obs_data_t *settings)
 void pinfx_filter_update(void *data,obs_data_t *settings)
 {
  auto *f=static_cast<PinFXFilter*>(data);
- if(previewOverlay)previewOverlay->setEditTarget(f->parentSource,obs_data_get_bool(settings,"edit_mode"));
+ const bool edit=obs_data_get_bool(settings,"edit_mode");
+ blog(LOG_INFO,"[3d-pinfx] FILTER UPDATE source='%s' ptr=%p edit_mode=%s",
+      obs_source_get_name(f->parentSource),f->parentSource,edit?"true":"false");
+ if(previewOverlay)previewOverlay->setEditTarget(f->parentSource,edit);
+ else blog(LOG_WARNING,"[3d-pinfx] FILTER UPDATE: preview overlay controller is null");
 }
 void pinfx_filter_video_render(void *data,gs_effect_t *effect)
 {

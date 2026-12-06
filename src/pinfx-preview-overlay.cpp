@@ -36,36 +36,78 @@ QPoint cornerPixel(const std::array<QPointF,4> &p, int i, const QRect &r)
  return QPoint(r.left()+qRound(p[i].x()*r.width()),
                r.top()+qRound(p[i].y()*r.height()));
 }
-struct SelectionCheck { obs_source_t *target; bool selected=false; };
+struct SelectionCheck {
+ obs_source_t *target;
+ bool selected=false;
+ bool verbose=false;
+};
 bool checkSelected(obs_scene_t *, obs_sceneitem_t *item, void *param)
 {
  auto *c=static_cast<SelectionCheck*>(param);
- if (obs_sceneitem_selected(item) && obs_sceneitem_get_source(item)==c->target) {
+ obs_source_t *itemSource=obs_sceneitem_get_source(item);
+ const bool selected=obs_sceneitem_selected(item);
+ if(c->verbose)
+  blog(LOG_INFO,"[3d-pinfx] SCENE ITEM source='%s' ptr=%p selected=%s target_match=%s",
+       itemSource?obs_source_get_name(itemSource):"(null)",itemSource,
+       selected?"true":"false",itemSource==c->target?"true":"false");
+ if (selected && itemSource==c->target) {
   c->selected=true; return false;
  }
  return true;
 }
 bool targetIsSelected(obs_source_t *target)
 {
+ static obs_source_t *lastScene=nullptr;
+ static obs_source_t *lastTarget=nullptr;
+ static bool lastResult=false;
+ static bool haveLast=false;
  if (!target) return false;
- obs_source_t *sceneSource = obs_frontend_preview_program_mode_active()
+ const bool studioMode=obs_frontend_preview_program_mode_active();
+ obs_source_t *sceneSource=studioMode
   ? obs_frontend_get_current_preview_scene() : obs_frontend_get_current_scene();
- if (!sceneSource) return false;
+ if (!sceneSource) {
+  if(!haveLast||lastResult||lastTarget!=target)
+   blog(LOG_WARNING,"[3d-pinfx] SELECTION: no scene returned (studio_mode=%s target='%s')",
+        studioMode?"true":"false",obs_source_get_name(target));
+  lastScene=nullptr;lastTarget=target;lastResult=false;haveLast=true;
+  return false;
+ }
  obs_scene_t *scene=obs_scene_from_source(sceneSource);
- SelectionCheck c{target,false};
- if (scene) obs_scene_enum_items(scene,checkSelected,&c);
+ const bool changed=!haveLast||lastScene!=sceneSource||lastTarget!=target;
+ if(changed)
+  blog(LOG_INFO,"[3d-pinfx] SELECTION CHECK scene='%s' scene_ptr=%p studio_mode=%s target='%s' target_ptr=%p",
+       obs_source_get_name(sceneSource),sceneSource,studioMode?"true":"false",
+       obs_source_get_name(target),target);
+ SelectionCheck c{target,false,changed};
+ if(scene) obs_scene_enum_items(scene,checkSelected,&c);
+ else if(changed)
+  blog(LOG_WARNING,"[3d-pinfx] SELECTION: current scene source is not an OBS scene");
+ if(!haveLast||c.selected!=lastResult||changed)
+  blog(LOG_INFO,"[3d-pinfx] SELECTION RESULT target='%s' selected=%s scene='%s'",
+       obs_source_get_name(target),c.selected?"true":"false",obs_source_get_name(sceneSource));
+ lastScene=sceneSource;lastTarget=target;lastResult=c.selected;haveLast=true;
  obs_source_release(sceneSource);
  return c.selected;
 }
 bool filterIsEnabled(obs_source_t *source)
 {
+ static obs_source_t *lastSource=nullptr;
+ static int lastState=-1;
  if (!source) return false;
  obs_source_t *f=obs_source_get_filter_by_name(source,"3D PinFX");
- if (!f) return false;
- const bool enabled=obs_source_enabled(f) &&
-  std::strcmp(obs_source_get_id(f),kFilterId)==0;
- obs_source_release(f);
- return enabled;
+ const bool exists=f!=nullptr;
+ const bool enabled=exists&&obs_source_enabled(f);
+ const char *id=exists?obs_source_get_id(f):"(missing)";
+ const bool valid=enabled&&std::strcmp(id,kFilterId)==0;
+ const int state=!exists?0:(!enabled?1:(valid?2:3));
+ if(source!=lastSource||state!=lastState){
+  blog(LOG_INFO,"[3d-pinfx] FILTER STATE parent='%s' filter_found=%s enabled=%s id='%s' valid=%s",
+       obs_source_get_name(source),exists?"true":"false",enabled?"true":"false",
+       id,valid?"true":"false");
+  lastSource=source;lastState=state;
+ }
+ if(f)obs_source_release(f);
+ return valid;
 }
 class DrawingOverlay final : public QWidget {
 public:
@@ -79,9 +121,21 @@ public:
  }
  void paintEvent(QPaintEvent *) override
  {
-  if (!points || !preview) return;
+  static bool firstPaintLogged=false;
+  if (!points || !preview) {
+   if(!firstPaintLogged)blog(LOG_WARNING,"[3d-pinfx] PAINT skipped: points or preview pointer is null");
+   return;
+  }
   const QRect area=canvasRectFor(preview);
-  if (area.isEmpty()) return;
+  if(!firstPaintLogged){
+   blog(LOG_INFO,"[3d-pinfx] PAINT first call overlay=%p preview=%p overlay_size=%dx%d canvas_rect=%d,%d %dx%d",
+        this,preview.data(),width(),height(),area.x(),area.y(),area.width(),area.height());
+   firstPaintLogged=true;
+  }
+  if (area.isEmpty()) {
+   blog(LOG_WARNING,"[3d-pinfx] PAINT skipped: calculated canvas rectangle is empty");
+   return;
+  }
   QPainter painter(this);
   painter.setCompositionMode(QPainter::CompositionMode_Source);
   painter.fillRect(rect(),Qt::transparent);
@@ -175,12 +229,17 @@ void PinFXPreviewOverlay::start()
 }
 void PinFXPreviewOverlay::setEditTarget(obs_source_t *source,bool enabled)
 {
- if(targetSource!=source){
+ const bool targetChanged=targetSource!=source;
+ blog(LOG_INFO,"[3d-pinfx] EDIT TARGET source='%s' ptr=%p edit_mode=%s target_changed=%s",
+      source?obs_source_get_name(source):"(null)",source,enabled?"true":"false",
+      targetChanged?"true":"false");
+ if(targetChanged){
   if(targetSource)obs_source_release(targetSource);
   targetSource=source?obs_source_get_ref(source):nullptr;
   points={QPointF(0,0),QPointF(1,0),QPointF(1,1),QPointF(0,1)};
  }
- editMode=enabled; updateVisibility();
+ editMode=enabled;
+ updateVisibility();
 }
 void PinFXPreviewOverlay::clearEditTarget(obs_source_t *source)
 {
@@ -189,28 +248,52 @@ void PinFXPreviewOverlay::clearEditTarget(obs_source_t *source)
 void PinFXPreviewOverlay::tick()
 {
  findPreview();
- targetSelected=targetSource && targetIsSelected(targetSource) && filterIsEnabled(targetSource);
+ const bool selected=targetSource&&targetIsSelected(targetSource);
+ const bool filterEnabled=targetSource&&filterIsEnabled(targetSource);
+ const bool nextTargetSelected=selected&&filterEnabled;
+ static bool haveLast=false;
+ static bool lastTargetSelected=false;
+ if(!haveLast||nextTargetSelected!=lastTargetSelected){
+  blog(LOG_INFO,"[3d-pinfx] TICK target='%s' edit_mode=%s scene_selected=%s filter_enabled=%s => targetSelected=%s",
+       targetSource?obs_source_get_name(targetSource):"(null)",
+       editMode?"true":"false",selected?"true":"false",filterEnabled?"true":"false",
+       nextTargetSelected?"true":"false");
+  haveLast=true;lastTargetSelected=nextTargetSelected;
+ }
+ targetSelected=nextTargetSelected;
  updateVisibility();
 }
 void PinFXPreviewOverlay::findPreview()
 {
  if(preview && preview->isVisible())return;
+ static bool noPreviewLogged=false;
  for(QWidget *window:QApplication::topLevelWidgets()){
   const auto widgets=window->findChildren<QWidget*>();
   for(QWidget *w:widgets){
    if(QString::fromLatin1(w->metaObject()->className())!="OBSBasicPreview")continue;
    if(!w->isVisible()||w->width()<=100||w->height()<=100)continue;
    preview=w; w->installEventFilter(this); createOverlay();
-   blog(LOG_INFO,"[3d-pinfx] Visible OBS preview found: %dx%d",w->width(),w->height());
+   noPreviewLogged=false;
+   blog(LOG_INFO,"[3d-pinfx] Visible OBS preview found: widget=%p parent=%p size=%dx%d geometry=%d,%d %dx%d",
+        w,w->parentWidget(),w->width(),w->height(),w->x(),w->y(),w->width(),w->height());
    return;
   }
+ }
+ if(!noPreviewLogged){
+  blog(LOG_WARNING,"[3d-pinfx] PREVIEW SEARCH: no visible OBSBasicPreview widget found");
+  noPreviewLogged=true;
  }
 }
 void PinFXPreviewOverlay::createOverlay()
 {
- if(!preview||overlay)return;
+ if(!preview||overlay){
+  blog(LOG_WARNING,"[3d-pinfx] OVERLAY CREATE skipped preview=%p overlay=%p",preview.data(),overlay.data());
+  return;
+ }
  overlay=new DrawingOverlay(preview,&points,preview);
  overlay->setGeometry(preview->rect()); overlay->hide();
+ blog(LOG_INFO,"[3d-pinfx] OVERLAY CREATED widget=%p parent=%p geometry=%d,%d %dx%d",
+      overlay.data(),overlay->parentWidget(),overlay->x(),overlay->y(),overlay->width(),overlay->height());
  for(int i=0;i<4;++i){
   auto *h=new CornerHandle(preview,&points,preview,i,[this]{
    if(overlay)overlay->update();
@@ -218,6 +301,8 @@ void PinFXPreviewOverlay::createOverlay()
     static_cast<CornerHandle*>(item.data())->updatePosition();
   });
   handles[i]=h; h->hide();
+  blog(LOG_INFO,"[3d-pinfx] HANDLE CREATED index=%d widget=%p geometry=%d,%d %dx%d",
+       i+1,h,h->x(),h->y(),h->width(),h->height());
  }
 }
 void PinFXPreviewOverlay::updateOverlayGeometry()
@@ -229,7 +314,17 @@ void PinFXPreviewOverlay::updateOverlayGeometry()
 }
 void PinFXPreviewOverlay::updateVisibility()
 {
- const bool show=preview&&preview->isVisible()&&editMode&&targetSource&&targetSelected;
+ const bool previewVisible=preview&&preview->isVisible();
+ const bool show=previewVisible&&editMode&&targetSource&&targetSelected;
+ static bool haveLastVisibility=false;
+ static bool lastShow=false;
+ if(!haveLastVisibility||show!=lastShow){
+  blog(LOG_INFO,"[3d-pinfx] VISIBILITY show=%s preview=%s preview_visible=%s edit_mode=%s target=%s target_selected=%s overlay=%p",
+       show?"true":"false",preview?"present":"null",previewVisible?"true":"false",
+       editMode?"true":"false",targetSource?"present":"null",targetSelected?"true":"false",
+       overlay.data());
+  haveLastVisibility=true;lastShow=show;
+ }
  if(overlay){overlay->setVisible(show);if(show)overlay->raise();}
  for(auto &h:handles)if(h){h->setVisible(show);if(show)h->raise();}
 }
@@ -237,6 +332,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched,QEvent *event)
 {
  if(watched==preview&&(event->type()==QEvent::Resize||event->type()==QEvent::Show||
     event->type()==QEvent::Move)){
+  blog(LOG_INFO,"[3d-pinfx] PREVIEW EVENT type=%d size=%dx%d",int(event->type()),preview?preview->width():0,preview?preview->height():0);
   updateOverlayGeometry();updateVisibility();
  }
  return QObject::eventFilter(watched,event);
