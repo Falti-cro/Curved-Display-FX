@@ -204,6 +204,11 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
         }
 
         gs_render_start(true);
+        const auto emitVertex = [](double u, double v, const Point &p, uint32_t width, uint32_t height) {
+            gs_color(0xFFFFFFFF);
+            gs_texcoord((float)u, (float)v, 0);
+            gs_vertex2f((float)(p.x * width), (float)(p.y * height));
+        };
         for (int y = 0; y < subdivisions; ++y) {
             const double v0 = (double)y / subdivisions;
             const double v1 = (double)(y + 1) / subdivisions;
@@ -215,19 +220,13 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 const Point p11 = mapPoint(homography, u1, v1);
                 const Point p01 = mapPoint(homography, u0, v1);
 
-                gs_texcoord((float)u0, (float)v0, 0);
-                gs_vertex2f((float)(p00.x * w), (float)(p00.y * h));
-                gs_texcoord((float)u1, (float)v0, 0);
-                gs_vertex2f((float)(p10.x * w), (float)(p10.y * h));
-                gs_texcoord((float)u1, (float)v1, 0);
-                gs_vertex2f((float)(p11.x * w), (float)(p11.y * h));
+                emitVertex(u0, v0, p00, w, h);
+                emitVertex(u1, v0, p10, w, h);
+                emitVertex(u1, v1, p11, w, h);
 
-                gs_texcoord((float)u0, (float)v0, 0);
-                gs_vertex2f((float)(p00.x * w), (float)(p00.y * h));
-                gs_texcoord((float)u1, (float)v1, 0);
-                gs_vertex2f((float)(p11.x * w), (float)(p11.y * h));
-                gs_texcoord((float)u0, (float)v1, 0);
-                gs_vertex2f((float)(p01.x * w), (float)(p01.y * h));
+                emitVertex(u0, v0, p00, w, h);
+                emitVertex(u1, v1, p11, w, h);
+                emitVertex(u0, v1, p01, w, h);
             }
         }
         gs_render_stop(GS_TRIS);
