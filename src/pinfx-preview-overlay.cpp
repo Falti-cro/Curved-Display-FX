@@ -213,53 +213,7 @@ void circle(const Vec2 &center, double radius)
     }
 }
 
-static const char *kOverlayDownsampleEffect = R"(
-uniform float4x4 ViewProj;
-uniform texture2d image;
-uniform float2 texel_size;
-sampler_state point_sampler {
-    Filter = Point;
-    AddressU = Clamp;
-    AddressV = Clamp;
-};
-struct VertInOut {
-    float4 pos : POSITION;
-    float2 uv : TEXCOORD0;
-};
-VertInOut VSDownsample(VertInOut v) {
-    VertInOut o;
-    o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
-    o.uv = v.uv;
-    return o;
-}
-float4 PSDownsample(VertInOut v) : TARGET {
-    float2 d = texel_size;
-    float4 c = 0.0;
-    c += image.Sample(point_sampler, v.uv + d * float2(-1.5, -1.5));
-    c += image.Sample(point_sampler, v.uv + d * float2(-0.5, -1.5));
-    c += image.Sample(point_sampler, v.uv + d * float2( 0.5, -1.5));
-    c += image.Sample(point_sampler, v.uv + d * float2( 1.5, -1.5));
-    c += image.Sample(point_sampler, v.uv + d * float2(-1.5, -0.5));
-    c += image.Sample(point_sampler, v.uv + d * float2(-0.5, -0.5));
-    c += image.Sample(point_sampler, v.uv + d * float2( 0.5, -0.5));
-    c += image.Sample(point_sampler, v.uv + d * float2( 1.5, -0.5));
-    c += image.Sample(point_sampler, v.uv + d * float2(-1.5,  0.5));
-    c += image.Sample(point_sampler, v.uv + d * float2(-0.5,  0.5));
-    c += image.Sample(point_sampler, v.uv + d * float2( 0.5,  0.5));
-    c += image.Sample(point_sampler, v.uv + d * float2( 1.5,  0.5));
-    c += image.Sample(point_sampler, v.uv + d * float2(-1.5,  1.5));
-    c += image.Sample(point_sampler, v.uv + d * float2(-0.5,  1.5));
-    c += image.Sample(point_sampler, v.uv + d * float2( 0.5,  1.5));
-    c += image.Sample(point_sampler, v.uv + d * float2( 1.5,  1.5));
-    return c * (1.0 / 16.0);
-}
-technique Downsample {
-    pass {
-        vertex_shader = VSDownsample(v);
-        pixel_shader = PSDownsample(v);
-    }
-}
-)";
+
 
 template<typename Draw>
 void drawSolid(gs_effect_t *effect, gs_eparam_t *colorParam,
@@ -285,18 +239,7 @@ PinFXPreviewOverlay::~PinFXPreviewOverlay()
 {
     scanTimer.stop();
     detachDrawCallback();
-    if (overlayRender || overlayDownsampleEffect) {
-        obs_enter_graphics();
-        if (overlayRender) {
-            gs_texrender_destroy(overlayRender);
-            overlayRender = nullptr;
-        }
-        if (overlayDownsampleEffect) {
-            gs_effect_destroy(overlayDownsampleEffect);
-            overlayDownsampleEffect = nullptr;
-        }
-        obs_leave_graphics();
-    }
+
 
     if (displayWidget)
         displayWidget->removeEventFilter(this);
@@ -533,85 +476,44 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     for (int i=0;i<4;++i)
         points[i] = {r.x + imageCorners[i].x*r.w, r.y + imageCorners[i].y*r.h};
 
-    // Render only the guides at 4x resolution and downsample them. This
-    // antialiases strokes and circular handles without touching the image.
-    constexpr uint32_t aaScale=4;
-    const uint32_t aaW=cx*aaScale, aaH=cy*aaScale;
-    if (!overlayRender)
-        overlayRender=gs_texrender_create(GS_RGBA,GS_ZS_NONE);
-    else
-        gs_texrender_reset(overlayRender);
+    // Draw the editor guides directly at native display resolution.
+    // Their geometry defines the actual pixel width; no intermediate target,
+    // supersampling, or downsampling is involved.
+    gs_viewport_push();
+    gs_projection_push();
+    gs_matrix_push();
+    gs_set_viewport(0, 0, (int)cx, (int)cy);
+    gs_ortho(0.0f, (float)cx, 0.0f, (float)cy, -100.0f, 100.0f);
 
-    if (overlayRender && gs_texrender_begin(overlayRender,aaW,aaH)) {
-        gs_viewport_push();
-        gs_projection_push();
-        gs_matrix_push();
-        gs_set_viewport(0,0,(int)aaW,(int)aaH);
-        gs_ortho(0.0f,(float)aaW,0.0f,(float)aaH,-100.0f,100.0f);
-        struct vec4 clearColor;
-        vec4_zero(&clearColor);
-        gs_clear(GS_CLEAR_COLOR,&clearColor,0.0f,0);
+    gs_blend_state_push();
+    gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+    gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+    gs_eparam_t *colorParam = solid
+        ? gs_effect_get_param_by_name(solid, "color") : nullptr;
+    if (solid && colorParam) {
+        struct vec4 color;
+        vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
+        drawSolid(solid, colorParam, color, [&] {
+            for (int i = 0; i < 4; ++i)
+                lineQuad(points[i], points[(i + 1) % 4], 1.0);
+        });
 
-        gs_blend_state_push();
-        gs_blend_function(GS_BLEND_SRCALPHA,GS_BLEND_INVSRCALPHA);
-        gs_effect_t *solid=obs_get_base_effect(OBS_EFFECT_SOLID);
-        gs_eparam_t *colorParam=solid
-            ? gs_effect_get_param_by_name(solid,"color") : nullptr;
-        if (solid && colorParam) {
-            struct vec4 color;
-            vec4_set(&color,1.0f,0.80f,0.10f,1.0f);
-            drawSolid(solid,colorParam,color,[&] {
-                for (int i=0;i<4;++i) {
-                    const Vec2 a{points[i].x*aaScale,points[i].y*aaScale};
-                    const Vec2 b{points[(i+1)%4].x*aaScale,
-                                 points[(i+1)%4].y*aaScale};
-                    lineQuad(a,b,1.0*aaScale);
-                }
-            });
-            vec4_set(&color,0.08f,0.08f,0.08f,1.0f);
-            drawSolid(solid,colorParam,color,[&] {
-                for (const Vec2 &p:points)
-                    circle({p.x*aaScale,p.y*aaScale},7.5*aaScale);
-            });
-            vec4_set(&color,1.0f,0.80f,0.10f,1.0f);
-            drawSolid(solid,colorParam,color,[&] {
-                for (const Vec2 &p:points)
-                    circle({p.x*aaScale,p.y*aaScale},5.5*aaScale);
-            });
-        }
-        gs_blend_state_pop();
-        gs_matrix_pop();
-        gs_projection_pop();
-        gs_viewport_pop();
-        gs_texrender_end(overlayRender);
+        vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
+        drawSolid(solid, colorParam, color, [&] {
+            for (const Vec2 &p : points)
+                circle(p, 7.5);
+        });
 
-        gs_texture_t *overlayTexture=gs_texrender_get_texture(overlayRender);
-        if (!overlayDownsampleEffect) {
-            char *errors = nullptr;
-            overlayDownsampleEffect = gs_effect_create(
-                kOverlayDownsampleEffect, "3D PinFX overlay downsample", &errors);
-            if (errors) {
-                blog(LOG_ERROR, "[3D PinFX][EDITOR] downsample shader: %s", errors);
-                bfree(errors);
-            }
-        }
-        gs_effect_t *effect=overlayDownsampleEffect;
-        gs_eparam_t *imageParam=effect
-            ? gs_effect_get_param_by_name(effect,"image") : nullptr;
-        gs_eparam_t *texelParam=effect
-            ? gs_effect_get_param_by_name(effect,"texel_size") : nullptr;
-        if (overlayTexture && effect && imageParam && texelParam) {
-            gs_effect_set_texture(imageParam,overlayTexture);
-            vec2 texelSize;
-            vec2_set(&texelSize,1.0f/(float)aaW,1.0f/(float)aaH);
-            gs_effect_set_vec2(texelParam,&texelSize);
-            gs_blend_state_push();
-            gs_blend_function(GS_BLEND_SRCALPHA,GS_BLEND_INVSRCALPHA);
-            while (gs_effect_loop(effect,"Downsample"))
-                gs_draw_sprite(overlayTexture,0,cx,cy);
-            gs_blend_state_pop();
-        }
+        vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
+        drawSolid(solid, colorParam, color, [&] {
+            for (const Vec2 &p : points)
+                circle(p, 5.5);
+        });
     }
+    gs_blend_state_pop();
+    gs_matrix_pop();
+    gs_projection_pop();
+    gs_viewport_pop();
 
     obs_source_release(source);
     obs_source_release(filter);
