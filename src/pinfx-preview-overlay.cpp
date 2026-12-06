@@ -6,6 +6,7 @@
 #include <qt-display.hpp>
 #include <graphics/matrix4.h>
 #include <graphics/vec3.h>
+#include <obs-source.h>
 
 #include <QApplication>
 #include <QCursor>
@@ -24,6 +25,39 @@ namespace {
 constexpr int kPollIntervalMs = 150;
 constexpr const char *kFilterId = "3d_pinfx_filter";
 constexpr const char *kFilterName = "3D PinFX";
+
+constexpr const char *kGuideSourceId = "3d_pinfx_helper_canvas";
+struct GuideCanvas { uint32_t width = 1, height = 1; };
+void *guideCanvasCreate(obs_data_t *settings, obs_source_t *)
+{
+    auto *canvas = new GuideCanvas;
+    canvas->width = (uint32_t)std::clamp(obs_data_get_int(settings, "width"), 1, 32768);
+    canvas->height = (uint32_t)std::clamp(obs_data_get_int(settings, "height"), 1, 32768);
+    return canvas;
+}
+void guideCanvasDestroy(void *data) { delete static_cast<GuideCanvas *>(data); }
+uint32_t guideCanvasWidth(void *data) { return static_cast<GuideCanvas *>(data)->width; }
+uint32_t guideCanvasHeight(void *data) { return static_cast<GuideCanvas *>(data)->height; }
+void guideCanvasRender(void *, gs_effect_t *) {}
+
+struct GuideItemSearch { obs_source_t *source; obs_sceneitem_t *item = nullptr; };
+bool findGuideItemCallback(obs_scene_t *, obs_sceneitem_t *item, void *param)
+{
+    auto *search = static_cast<GuideItemSearch *>(param);
+    if (obs_sceneitem_get_source(item) == search->source) {
+        search->item = item;
+        return false;
+    }
+    return true;
+}
+obs_sceneitem_t *findGuideItem(obs_scene_t *scene, obs_source_t *source)
+{
+    GuideItemSearch search{source, nullptr};
+    if (scene && source)
+        obs_scene_enum_items(scene, findGuideItemCallback, &search);
+    return search.item;
+}
+
 
 struct Corner { double x, y; };
 using Corners = std::array<Corner, 4>;
@@ -294,6 +328,116 @@ void drawSolid(gs_effect_t *effect, gs_eparam_t *colorParam,
         gs_render_stop(GS_TRIS);
     }
 }
+}
+
+void PinFXPreviewOverlay::registerGuideSource()
+{
+    static obs_source_info info{};
+    info.id = kGuideSourceId;
+    info.type = OBS_SOURCE_TYPE_INPUT;
+    info.output_flags = OBS_SOURCE_VIDEO;
+    info.get_name = [](void *) { return "3D PinFX Helper Canvas"; };
+    info.create = guideCanvasCreate;
+    info.destroy = guideCanvasDestroy;
+    info.get_width = guideCanvasWidth;
+    info.get_height = guideCanvasHeight;
+    info.video_render = guideCanvasRender;
+    obs_register_source(&info);
+}
+
+void PinFXPreviewOverlay::removeGuideObject()
+{
+    if (guideSource && guideScene) {
+        if (obs_sceneitem_t *item = findGuideItem(guideScene, guideSource))
+            obs_sceneitem_remove(item);
+    }
+    if (guideScene) {
+        obs_scene_release(guideScene);
+        guideScene = nullptr;
+    }
+    if (guideSource) {
+        obs_source_release(guideSource);
+        guideSource = nullptr;
+    }
+}
+
+void PinFXPreviewOverlay::updateGuideObject(obs_source_t *target, obs_source_t *filter)
+{
+    obs_data_t *settings = filter ? obs_source_get_settings(filter) : nullptr;
+    const bool show = settings && obs_data_get_bool(settings, "show_guides");
+    if (settings)
+        obs_data_release(settings);
+    if (!show || !target || !filter) {
+        removeGuideObject();
+        return;
+    }
+
+    obs_source_t *sceneSource = obs_frontend_get_current_scene();
+    obs_scene_t *scene = sceneSource ? obs_scene_from_source(sceneSource) : nullptr;
+    obs_sceneitem_t *targetItem = findGuideItem(scene, target);
+    if (!scene || !targetItem) {
+        if (sceneSource) obs_source_release(sceneSource);
+        removeGuideObject();
+        return;
+    }
+
+    const uint32_t sourceW = std::max(1u, obs_source_get_base_width(target));
+    const uint32_t sourceH = std::max(1u, obs_source_get_base_height(target));
+    const uint32_t helperW = std::min(32768u, sourceW * 7u);
+    const uint32_t helperH = std::min(32768u, sourceH * 7u);
+
+    // Recreate if the active scene changed or the helper dimensions changed.
+    if (guideScene != scene || !guideSource ||
+        obs_source_get_width(guideSource) != helperW ||
+        obs_source_get_height(guideSource) != helperH) {
+        removeGuideObject();
+        obs_data_t *sourceSettings = obs_data_create();
+        obs_data_set_int(sourceSettings, "width", helperW);
+        obs_data_set_int(sourceSettings, "height", helperH);
+        guideSource = obs_source_create_private(kGuideSourceId,
+                                                 "3D PinFX Helper Canvas",
+                                                 sourceSettings);
+        obs_data_release(sourceSettings);
+        if (!guideSource) {
+            obs_source_release(sceneSource);
+            return;
+        }
+        guideScene = scene;
+        obs_scene_addref(guideScene);
+        obs_sceneitem_t *created = obs_scene_add(scene, guideSource);
+        if (!created) {
+            removeGuideObject();
+            obs_source_release(sceneSource);
+            return;
+        }
+    }
+
+    obs_sceneitem_t *helperItem = findGuideItem(scene, guideSource);
+    if (helperItem) {
+        matrix4 boxTransform;
+        obs_sceneitem_get_box_transform(targetItem, &boxTransform);
+        vec3 localCenter, sceneCenter;
+        vec3_set(&localCenter, 0.5f, 0.5f, 0.0f);
+        vec3_transform(&sceneCenter, &localCenter, &boxTransform);
+
+        obs_transform_info targetInfo{};
+        obs_sceneitem_get_info(targetItem, &targetInfo);
+        obs_transform_info helperInfo{};
+        helperInfo.pos.x = sceneCenter.x;
+        helperInfo.pos.y = sceneCenter.y;
+        helperInfo.rot = targetInfo.rot;
+        helperInfo.scale = targetInfo.scale;
+        helperInfo.alignment = OBS_ALIGN_CENTER;
+        helperInfo.bounds_type = OBS_BOUNDS_NONE;
+        obs_sceneitem_set_info(helperItem, &helperInfo);
+
+        // Scene order position zero is the topmost item. Place the helper
+        // immediately below the edited source, so its future guides show
+        // outside the source while the source itself covers the interior.
+        const int targetOrder = obs_sceneitem_get_order_position(targetItem);
+        obs_sceneitem_set_order_position(helperItem, targetOrder + 1);
+    }
+    obs_source_release(sceneSource);
 }
 
 PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)

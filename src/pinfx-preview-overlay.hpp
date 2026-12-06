@@ -19,6 +19,7 @@ public:
     void start();
     void setEditTarget(obs_source *source, bool enabled);
     void clearEditTarget(obs_source *source);
+    static void registerGuideSource();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -26,6 +27,8 @@ protected:
 private:
     void tick();
     void detachDrawCallback();
+    void updateGuideObject(obs_source_t *target, obs_source_t *filter);
+    void removeGuideObject();
     static void drawPreview(void *data, uint32_t cx, uint32_t cy);
     void drawHandles(uint32_t cx, uint32_t cy);
 
@@ -37,6 +40,8 @@ private:
     std::mutex stateMutex;
     obs_source_t *targetSource = nullptr;
     obs_source_t *filterSource = nullptr;
+    obs_source_t *guideSource = nullptr;
+    obs_scene_t *guideScene = nullptr;
     obs_display_t *displayHandle = nullptr;
     bool editMode = false;
     int draggingCorner = -1;
