@@ -615,29 +615,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         // 1 px opaque line core, plus three narrow constant-alpha
         // coverage bands on each side. All passes use the uniform-color
         // Solid technique: no gs_color calls or per-vertex color buffers.
-        vec4_set(&color, 1.0f, 0.80f, 0.10f, 1.0f);
-        drawSolid(solid, colorParam, color, [&] {
-            for (int i = 0; i < 4; ++i) {
-                lineBand(canvasPoints[i], canvasPoints[(i + 1) % 4], 0.0, 0.5, true);
-                lineBand(canvasPoints[i], canvasPoints[(i + 1) % 4], 0.0, 0.5, false);
-            }
-        });
-
-        const float fringeAlpha[3] = {0.75f, 0.50f, 0.25f};
-        for (int band = 0; band < 3; ++band) {
-            const double inner = 0.5 + band * 0.25;
-            const double outer = inner + 0.25;
-            vec4_set(&color, 1.0f, 0.80f, 0.10f, fringeAlpha[band]);
-            drawSolid(solid, colorParam, color, [&] {
-                for (int i = 0; i < 4; ++i) {
-                    lineBand(canvasPoints[i], canvasPoints[(i + 1) % 4],
-                             inner, outer, true);
-                    lineBand(canvasPoints[i], canvasPoints[(i + 1) % 4],
-                             inner, outer, false);
-                }
-            });
-        }
-
         vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
             for (const Vec2 &p : points)

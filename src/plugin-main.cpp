@@ -220,45 +220,58 @@ const char *pinfx_get_tech_name_and_multiplier(enum gs_color_space currentSpace,
 }
 
 
-void pinfx_draw_guides(uint32_t width, uint32_t height)
+// Perspective guides are drawn after the corner-pin mesh so they can extend
+// beyond the transformed source rectangle.
+struct PinFXPoint { double x, y; };
+bool pinfx_clip_line(PinFXPoint a, PinFXPoint b, double width, double height,
+                     PinFXPoint &outA, PinFXPoint &outB)
 {
-    gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
-    if (!solid)
-        return;
-    gs_eparam_t *colorParam = gs_effect_get_param_by_name(solid, "color");
-    if (!colorParam)
-        return;
+    const double dx=b.x-a.x, dy=b.y-a.y;
+    double t0=0.0, t1=1.0;
+    auto clip=[&](double p,double q) {
+        if (std::abs(p)<1.0e-12) return q>=0.0;
+        const double t=q/p;
+        if (p<0.0) t0=std::max(t0,t); else t1=std::min(t1,t);
+        return t0<=t1;
+    };
+    if (!clip(-dx,a.x) || !clip(dx,width-a.x) ||
+        !clip(-dy,a.y) || !clip(dy,height-a.y)) return false;
+    outA={a.x+t0*dx,a.y+t0*dy};
+    outB={a.x+t1*dx,a.y+t1*dy};
+    return true;
+}
 
+void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t height)
+{
+    double h[8];
+    if (!solveHomography(c->corners,h)) return;
+    const PinFXPoint sourceA[4]={{-20000.0,0.0},{1.0,-20000.0},
+                                  {-20000.0,1.0},{0.0,-20000.0}};
+    const PinFXPoint sourceB[4]={{20000.0,0.0},{1.0,20000.0},
+                                  {20000.0,1.0},{0.0,20000.0}};
+    const double thickness=std::max(1.0,std::min(width,height)/900.0);
+    gs_effect_t *solid=obs_get_base_effect(OBS_EFFECT_SOLID);
+    gs_eparam_t *colorParam=solid?gs_effect_get_param_by_name(solid,"color"):nullptr;
+    if(!solid||!colorParam) return;
     struct vec4 color;
-    vec4_set(&color, 0.10f, 0.82f, 1.0f, 0.88f);
-    gs_effect_set_vec4(colorParam, &color);
-    const float thickness = std::max(1.0f, std::min(width, height) / 900.0f);
-    const float inset = thickness * 0.5f;
-    const float right = (float)width - inset;
-    const float bottom = (float)height - inset;
-    const float left = inset;
-    const float top = inset;
-
-    // Draw the four source-image borders. The corner-pin mesh then
-    // transforms these guides onto the four visible edges of the quad.
-    while (gs_effect_loop(solid, "Solid")) {
+    vec4_set(&color,0.10f,0.82f,1.0f,0.88f);
+    gs_effect_set_vec4(colorParam,&color);
+    while(gs_effect_loop(solid,"Solid")) {
         gs_render_start(true);
-        // Top edge
-        gs_vertex2f(left, top); gs_vertex2f(right, top);
-        gs_vertex2f(right, top + thickness); gs_vertex2f(left, top);
-        gs_vertex2f(right, top + thickness); gs_vertex2f(left, top + thickness);
-        // Right edge
-        gs_vertex2f(right - thickness, top); gs_vertex2f(right, top);
-        gs_vertex2f(right, bottom); gs_vertex2f(right - thickness, top);
-        gs_vertex2f(right, bottom); gs_vertex2f(right - thickness, bottom);
-        // Bottom edge
-        gs_vertex2f(left, bottom - thickness); gs_vertex2f(right, bottom - thickness);
-        gs_vertex2f(right, bottom); gs_vertex2f(left, bottom - thickness);
-        gs_vertex2f(right, bottom); gs_vertex2f(left, bottom);
-        // Left edge
-        gs_vertex2f(left, top); gs_vertex2f(left + thickness, top);
-        gs_vertex2f(left + thickness, bottom); gs_vertex2f(left, top);
-        gs_vertex2f(left + thickness, bottom); gs_vertex2f(left, bottom);
+        for(int i=0;i<4;++i) {
+            const Point pa=mapPoint(h,sourceA[i].x,sourceA[i].y);
+            const Point pb=mapPoint(h,sourceB[i].x,sourceB[i].y);
+            PinFXPoint a{pa.x*width,pa.y*height}, b{pb.x*width,pb.y*height}, ca{},cb{};
+            if(!std::isfinite(a.x)||!std::isfinite(a.y)||!std::isfinite(b.x)||!std::isfinite(b.y)) continue;
+            if(!pinfx_clip_line(a,b,width,height,ca,cb)) continue;
+            const double dx=cb.x-ca.x,dy=cb.y-ca.y,len=std::hypot(dx,dy);
+            if(len<0.001) continue;
+            const double nx=-dy/len*thickness*0.5,ny=dx/len*thickness*0.5;
+            const PinFXPoint p0{ca.x+nx,ca.y+ny},p1{cb.x+nx,cb.y+ny};
+            const PinFXPoint p2{cb.x-nx,cb.y-ny},p3{ca.x-nx,ca.y-ny};
+            gs_vertex2f((float)p0.x,(float)p0.y); gs_vertex2f((float)p1.x,(float)p1.y); gs_vertex2f((float)p2.x,(float)p2.y);
+            gs_vertex2f((float)p0.x,(float)p0.y); gs_vertex2f((float)p2.x,(float)p2.y); gs_vertex2f((float)p3.x,(float)p3.y);
+        }
         gs_render_stop(GS_TRIS);
     }
 }
@@ -352,6 +365,20 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 }
             }
             gs_render_stop(GS_TRIS);
+        }
+
+        // Extend the four source-edge lines to the output canvas boundaries.
+        // OBS clips them to this render target automatically.
+        if (c->filterSource) {
+            obs_data_t *guideSettings=obs_source_get_settings(c->filterSource);
+            const bool showGuides=obs_data_get_bool(guideSettings,"show_guides");
+            obs_data_release(guideSettings);
+            if(showGuides) {
+                gs_blend_state_push();
+                gs_blend_function(GS_BLEND_SRCALPHA,GS_BLEND_INVSRCALPHA);
+                pinfx_draw_extended_guides(c,aaWidth,aaHeight);
+                gs_blend_state_pop();
+            }
         }
 
         gs_blend_state_pop();
@@ -494,10 +521,7 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
             gs_reset_blend_state();
             gs_enable_blending(true);
             gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
-            // Keep the capture's original projection and model matrix:
-            // the same zoom transform used for the source must also affect
-            // the guide geometry.
-            pinfx_draw_guides(baseWidth, baseHeight);
+            // Guides are rendered after corner pinning to extend beyond the image.
             gs_blend_state_pop();
         }
 
