@@ -173,8 +173,11 @@ void vertex(double x, double y)
 
 void triangle(const Vec2 &a, const Vec2 &b, const Vec2 &c)
 {
+    gs_color(0xFFFFFFFF);
     vertex(a.x, a.y);
+    gs_color(0xFFFFFFFF);
     vertex(b.x, b.y);
+    gs_color(0xFFFFFFFF);
     vertex(c.x, c.y);
 }
 
@@ -201,6 +204,7 @@ void lineBand(const Vec2 &a, const Vec2 &b, double innerOffset,
     vertex(innerA.x, innerA.y);
     gs_color(0x00FFFFFF);
     vertex(outerB.x, outerB.y);
+    gs_color(0x00FFFFFF);
     vertex(outerA.x, outerA.y);
 }
 
@@ -263,7 +267,7 @@ void drawSolid(gs_effect_t *effect, gs_eparam_t *colorParam,
                const struct vec4 &color, Draw draw)
 {
     gs_effect_set_vec4(colorParam, &color);
-    while (gs_effect_loop(effect, "Solid")) {
+    while (gs_effect_loop(effect, "SolidColored")) {
         gs_render_start(true);
         draw();
         gs_render_stop(GS_TRIS);
