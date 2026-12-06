@@ -17,3 +17,12 @@ The GitHub Actions workflow caches the OBS 28.1.2 source checkout, its built SDK
 ## Current status
 
 Initial plugin skeleton and reproducible OBS 28 build infrastructure. The preview overlay and perspective transformation will be implemented in subsequent steps.
+
+## CI cache strategy
+
+GitHub Actions maintains two independent caches:
+
+1. The OBS Studio 28.1.2 source checkout, including recursive submodules.
+2. The built OBS 28 SDK and its Windows build dependencies.
+
+These caches are separate from the plugin build directory. Once the initial OBS SDK cache has been populated, later plugin builds can reuse the OBS libraries and dependencies without rebuilding OBS.
