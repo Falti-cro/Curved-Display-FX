@@ -303,9 +303,16 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
     // A projective transform maps each source edge to an exact straight line.
     // Intersect that line with the output canvas instead of approximating it
     // with an arbitrary +/-50,000-pixel segment.
+    // The source is zoomed around its center before the homography is
+    // applied (same transform as the image render path). Apply that exact
+    // normalized-coordinate transform to all four source corners as well.
+    const double zoom = std::clamp((double)c->zoom, 0.0, 1.0);
+    const double inset = (1.0 - zoom) * 0.5;
     const Point q[4] = {
-        mapPoint(h, 0.0, 0.0), mapPoint(h, 1.0, 0.0),
-        mapPoint(h, 1.0, 1.0), mapPoint(h, 0.0, 1.0)
+        mapPoint(h, inset, inset),
+        mapPoint(h, inset + zoom, inset),
+        mapPoint(h, inset + zoom, inset + zoom),
+        mapPoint(h, inset, inset + zoom)
     };
 
     const double thickness = std::max(2.0, std::min(width, height) / 700.0);
