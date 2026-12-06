@@ -118,7 +118,7 @@ bool pinfx_toggle_mirror_horizontal(obs_properties_t *, obs_property_t *, void *
 obs_properties_t *pinfx_filter_properties(void *data){
     obs_properties_t*p=obs_properties_create();
     obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
-    obs_properties_add_bool(p,"show_guides","Show perspective guides in OBS preview");
+    obs_properties_add_bool(p,"show_guides","Show perspective guides inside image");
     obs_properties_add_button2(p,"mirror_vertical","Flip Vertical",
                                pinfx_toggle_mirror_vertical,data);
     obs_properties_add_button2(p,"mirror_horizontal","Flip Horizontal",
@@ -217,6 +217,38 @@ const char *pinfx_get_tech_name_and_multiplier(enum gs_color_space currentSpace,
         }
     }
     return technique;
+}
+
+
+void pinfx_draw_guides(PinFXFilter *c, uint32_t width, uint32_t height)
+{
+    if (!obs_data_get_bool(obs_source_get_settings(c->filterSource), "show_guides"))
+        return;
+    gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+    if (!solid)
+        return;
+    gs_eparam_t *colorParam = gs_effect_get_param_by_name(solid, "color");
+    if (!colorParam)
+        return;
+
+    struct vec4 color;
+    vec4_set(&color, 0.10f, 0.82f, 1.0f, 0.88f);
+    gs_effect_set_vec4(colorParam, &color);
+    const float thickness = std::max(1.0f, std::min(width, height) / 900.0f);
+    const float x0 = 0.0f, y0 = 0.0f;
+    const float x1 = (float)width, y1 = (float)height;
+    const float mx = x1 * 0.5f, my = y1 * 0.5f;
+    while (gs_effect_loop(solid, "Solid")) {
+        gs_render_start(true);
+        // Center axes in source space. The corner-pin homography warps
+        // these lines together with the image, so they remain inside it.
+        const float l = thickness * 0.5f;
+        gs_vertex2f(x0, my-l); gs_vertex2f(x1, my-l); gs_vertex2f(x1, my+l);
+        gs_vertex2f(x0, my-l); gs_vertex2f(x1, my+l); gs_vertex2f(x0, my+l);
+        gs_vertex2f(mx-l, y0); gs_vertex2f(mx+l, y0); gs_vertex2f(mx+l, y1);
+        gs_vertex2f(mx-l, y0); gs_vertex2f(mx+l, y1); gs_vertex2f(mx-l, y1);
+        gs_render_stop(GS_TRIS);
+    }
 }
 
 // Direct port of Exeldro's effect_3d_draw_frame().
@@ -440,6 +472,27 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
             obs_source_default_render(target);
         else
             obs_source_video_render(target);
+
+        // Guides are composited into the captured image before corner pinning.
+        obs_data_t *guideSettings = obs_source_get_settings(c->filterSource);
+        const bool showGuides = obs_data_get_bool(guideSettings, "show_guides");
+        obs_data_release(guideSettings);
+        if (showGuides) {
+            gs_blend_state_push();
+            gs_reset_blend_state();
+            gs_enable_blending(true);
+            gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+            gs_viewport_push();
+            gs_projection_push();
+            gs_matrix_push();
+            gs_set_viewport(0, 0, (int)baseWidth, (int)baseHeight);
+            gs_ortho(0.0f, (float)baseWidth, 0.0f, (float)baseHeight, -100.0f, 100.0f);
+            pinfx_draw_guides(c, baseWidth, baseHeight);
+            gs_matrix_pop();
+            gs_projection_pop();
+            gs_viewport_pop();
+            gs_blend_state_pop();
+        }
 
         gs_blend_state_pop();
         gs_matrix_pop();
