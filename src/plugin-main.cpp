@@ -118,9 +118,9 @@ bool pinfx_toggle_mirror_horizontal(obs_properties_t *, obs_property_t *, void *
 obs_properties_t *pinfx_filter_properties(void *data){
     obs_properties_t*p=obs_properties_create();
     obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
-    obs_properties_add_button2(p,"mirror_vertical","Vertikal spiegeln",
+    obs_properties_add_button2(p,"mirror_vertical","Flip Vertical",
                                pinfx_toggle_mirror_vertical,data);
-    obs_properties_add_button2(p,"mirror_horizontal","Horizontal spiegeln",
+    obs_properties_add_button2(p,"mirror_horizontal","Flip Horizontal",
                                pinfx_toggle_mirror_horizontal,data);
     return p;
 }

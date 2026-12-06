@@ -214,6 +214,54 @@ void circle(const Vec2 &center, double radius)
 }
 
 template<typename Draw>
+static const char *kOverlayDownsampleEffect = R"(
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 texel_size;
+sampler_state point_sampler {
+    Filter = Point;
+    AddressU = Clamp;
+    AddressV = Clamp;
+};
+struct VertInOut {
+    float4 pos : POSITION;
+    float2 uv : TEXCOORD0;
+};
+VertInOut VSDownsample(VertInOut v) {
+    VertInOut o;
+    o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+    o.uv = v.uv;
+    return o;
+}
+float4 PSDownsample(VertInOut v) : TARGET {
+    float2 d = texel_size;
+    float4 c = 0.0;
+    c += image.Sample(point_sampler, v.uv + d * float2(-1.5, -1.5));
+    c += image.Sample(point_sampler, v.uv + d * float2(-0.5, -1.5));
+    c += image.Sample(point_sampler, v.uv + d * float2( 0.5, -1.5));
+    c += image.Sample(point_sampler, v.uv + d * float2( 1.5, -1.5));
+    c += image.Sample(point_sampler, v.uv + d * float2(-1.5, -0.5));
+    c += image.Sample(point_sampler, v.uv + d * float2(-0.5, -0.5));
+    c += image.Sample(point_sampler, v.uv + d * float2( 0.5, -0.5));
+    c += image.Sample(point_sampler, v.uv + d * float2( 1.5, -0.5));
+    c += image.Sample(point_sampler, v.uv + d * float2(-1.5,  0.5));
+    c += image.Sample(point_sampler, v.uv + d * float2(-0.5,  0.5));
+    c += image.Sample(point_sampler, v.uv + d * float2( 0.5,  0.5));
+    c += image.Sample(point_sampler, v.uv + d * float2( 1.5,  0.5));
+    c += image.Sample(point_sampler, v.uv + d * float2(-1.5,  1.5));
+    c += image.Sample(point_sampler, v.uv + d * float2(-0.5,  1.5));
+    c += image.Sample(point_sampler, v.uv + d * float2( 0.5,  1.5));
+    c += image.Sample(point_sampler, v.uv + d * float2( 1.5,  1.5));
+    return c * (1.0 / 16.0);
+}
+technique Downsample {
+    pass {
+        vertex_shader = VSDownsample(v);
+        pixel_shader = PSDownsample(v);
+    }
+}
+)";
+
 void drawSolid(gs_effect_t *effect, gs_eparam_t *colorParam,
                const struct vec4 &color, Draw draw)
 {
@@ -240,6 +288,8 @@ PinFXPreviewOverlay::~PinFXPreviewOverlay()
     if (overlayRender) {
         obs_enter_graphics();
         gs_texrender_destroy(overlayRender);
+        if (overlayDownsampleEffect)
+            gs_effect_destroy(overlayDownsampleEffect);
         obs_leave_graphics();
         overlayRender = nullptr;
     }
@@ -532,14 +582,28 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         gs_texrender_end(overlayRender);
 
         gs_texture_t *overlayTexture=gs_texrender_get_texture(overlayRender);
-        gs_effect_t *effect=obs_get_base_effect(OBS_EFFECT_DEFAULT);
+        if (!overlayDownsampleEffect) {
+            char *errors = nullptr;
+            overlayDownsampleEffect = gs_effect_create(
+                kOverlayDownsampleEffect, "3D PinFX overlay downsample", &errors);
+            if (errors) {
+                blog(LOG_ERROR, "[3D PinFX][EDITOR] downsample shader: %s", errors);
+                bfree(errors);
+            }
+        }
+        gs_effect_t *effect=overlayDownsampleEffect;
         gs_eparam_t *imageParam=effect
             ? gs_effect_get_param_by_name(effect,"image") : nullptr;
-        if (overlayTexture && effect && imageParam) {
+        gs_eparam_t *texelParam=effect
+            ? gs_effect_get_param_by_name(effect,"texel_size") : nullptr;
+        if (overlayTexture && effect && imageParam && texelParam) {
             gs_effect_set_texture(imageParam,overlayTexture);
+            vec2 texelSize;
+            vec2_set(&texelSize,1.0f/(float)aaW,1.0f/(float)aaH);
+            gs_effect_set_vec2(texelParam,&texelSize);
             gs_blend_state_push();
             gs_blend_function(GS_BLEND_SRCALPHA,GS_BLEND_INVSRCALPHA);
-            while (gs_effect_loop(effect,"Draw"))
+            while (gs_effect_loop(effect,"Downsample"))
                 gs_draw_sprite(overlayTexture,0,cx,cy);
             gs_blend_state_pop();
         }
