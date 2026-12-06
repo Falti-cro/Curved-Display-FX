@@ -990,6 +990,13 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                         (mouse->modifiers() & Qt::ShiftModifier) != 0;
                     const double axisX=alongEdge ? tx : -ty;
                     const double axisY=alongEdge ? ty : tx;
+
+                    // Keep the cursor aligned with the active movement axis:
+                    // normal drag = perpendicular cursor, Shift drag = parallel cursor.
+                    displayWidget->setCursor(
+                        std::abs(axisX) >= std::abs(axisY)
+                            ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+
                     const double distance=(rawDx*r.w)*axisX+
                                           (rawDy*r.h)*axisY;
                     const double dx=axisX*distance/r.w;
@@ -1086,8 +1093,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             draggingCorner = -1;
             draggingEdge = -1;
             draggingWhole = false;
-            if (displayWidget)
+            if (displayWidget) {
                 displayWidget->releaseMouse();
+                displayWidget->unsetCursor();
+            }
             mouse->accept();
             return true;
         }
