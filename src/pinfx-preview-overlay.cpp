@@ -1107,7 +1107,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             const double minDx = marginX - minX, maxDx = 1.0 - marginX - maxX;
             const double minDy = marginY - minY, maxDy = 1.0 - marginY - maxY;
             const bool allowOutside =
-                (mouse->modifiers() & Qt::ShiftModifier) != 0;
+                (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
             if (!allowOutside) {
                 auto constrainAxis = [](double delta, double minDelta,
                                          double maxDelta, double currentMin,
@@ -1172,7 +1172,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     const double tx=edgeVector.x/edgeLength;
                     const double ty=edgeVector.y/edgeLength;
                     const bool alongEdge =
-                        (mouse->modifiers() & Qt::ShiftModifier) != 0;
+                        (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
                     const double axisX=alongEdge ? tx : -ty;
                     const double axisY=alongEdge ? ty : tx;
 
@@ -1194,7 +1194,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 const double marginX = 7.5 * dpr / r.w;
                 const double marginY = 7.5 * dpr / r.h;
                 const bool allowOutside =
-                    (mouse->modifiers() & Qt::ShiftModifier) != 0;
+                    (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
                 const Corners limited=constrainEdgeMove(
                     visible,candidate,draggingEdge,marginX,marginY,allowOutside);
                 Point src[4],dst[4];
@@ -1218,7 +1218,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         } else if (r.w > 0.0 && r.h > 0.0 && draggingCorner >= 0) {
             Corners corners = readCorners(filter);
             const bool allowOutside =
-                (mouse->modifiers() & Qt::ShiftModifier) != 0;
+                (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
             const double rawTargetX = (mouse->position().x()*dpr-r.x)/r.w;
             const double rawTargetY = (mouse->position().y()*dpr-r.y)/r.h;
             const double targetX = allowOutside
