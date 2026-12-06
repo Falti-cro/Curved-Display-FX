@@ -31,8 +31,8 @@ struct GuideCanvas { uint32_t width = 1, height = 1; };
 void *guideCanvasCreate(obs_data_t *settings, obs_source_t *)
 {
     auto *canvas = new GuideCanvas;
-    canvas->width = (uint32_t)std::clamp(obs_data_get_int(settings, "width"), 1, 32768);
-    canvas->height = (uint32_t)std::clamp(obs_data_get_int(settings, "height"), 1, 32768);
+    canvas->width = (uint32_t)std::clamp<int64_t>(obs_data_get_int(settings, "width"), int64_t{1}, int64_t{32768});
+    canvas->height = (uint32_t)std::clamp<int64_t>(obs_data_get_int(settings, "height"), int64_t{1}, int64_t{32768});
     return canvas;
 }
 void guideCanvasDestroy(void *data) { delete static_cast<GuideCanvas *>(data); }
