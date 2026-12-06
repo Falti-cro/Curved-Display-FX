@@ -173,8 +173,9 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     if(!gs_texrender_begin_with_color_space(c->render,w,h,sourceSpace)){
         fail("texrender-begin","gs_texrender_begin_with_color_space returned false");return;
     }
-    // Direct port of Exeldro's orthographic 3D Effect source-capture path.
-    // The only addition is a uniform scale in normalized source space for Zoom.
+    // Exeldro's source-capture path, kept in its original order:
+    // transparent texrender, normalized orthographic projection, then
+    // translate(-1,-1) and scale(2/w,2/h) before rendering the source.
     gs_viewport_push();
     gs_matrix_push();
     gs_blend_state_push();
@@ -191,10 +192,14 @@ void pinfx_filter_video_render(void*data,gs_effect_t*){
     gs_ortho(-1.0f, 1.0f, -1.0f, 1.0f,
              -(float)(1 << 22), (float)(1 << 22));
     const double zoom=std::clamp((double)c->zoom,0.1,1.0);
-    // Exeldro's normalized orthographic transform, with centered zoom.
-    gs_matrix_scale3f((float)zoom, (float)zoom, 1.0f);
+
+    // Keep Exeldro's normalization intact and insert centered zoom in
+    // source-pixel coordinates before the source is rendered.
     gs_matrix_translate3f(-1.0f, -1.0f, 0.0f);
     gs_matrix_scale3f(2.0f/fw, 2.0f/fh, 1.0f);
+    gs_matrix_translate3f(fw*0.5f, fh*0.5f, 0.0f);
+    gs_matrix_scale3f((float)zoom, (float)zoom, 1.0f);
+    gs_matrix_translate3f(-fw*0.5f, -fh*0.5f, 0.0f);
     const uint32_t targetFlags=obs_source_get_output_flags(target);
     const bool customDraw=(targetFlags&OBS_SOURCE_CUSTOM_DRAW)!=0;
     const bool asyncSource=(targetFlags&OBS_SOURCE_ASYNC)!=0;
