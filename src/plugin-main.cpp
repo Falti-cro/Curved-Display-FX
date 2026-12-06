@@ -494,16 +494,10 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
             gs_reset_blend_state();
             gs_enable_blending(true);
             gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
-            gs_viewport_push();
-            gs_projection_push();
-            gs_matrix_push();
-            gs_matrix_identity();
-            gs_set_viewport(0, 0, (int)baseWidth, (int)baseHeight);
-            gs_ortho(0.0f, (float)baseWidth, 0.0f, (float)baseHeight, -100.0f, 100.0f);
+            // Keep the capture's original projection and model matrix:
+            // the same zoom transform used for the source must also affect
+            // the guide geometry.
             pinfx_draw_guides(baseWidth, baseHeight);
-            gs_matrix_pop();
-            gs_projection_pop();
-            gs_viewport_pop();
             gs_blend_state_pop();
         }
 
