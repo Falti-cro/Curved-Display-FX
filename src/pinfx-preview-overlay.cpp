@@ -121,20 +121,23 @@ bool isValidQuad(const Corners &q)
     return std::isfinite(signedArea) && signedArea > minCross*4.0;
 }
 
-bool insideBounds(const Corners &q, double marginX, double marginY)
+bool pointInsideBounds(const Corner &p, double marginX, double marginY)
 {
-    for (const Corner &p : q) {
-        if (p.x < marginX || p.x > 1.0-marginX ||
-            p.y < marginY || p.y > 1.0-marginY)
-            return false;
-    }
-    return true;
+    return p.x >= marginX && p.x <= 1.0-marginX &&
+           p.y >= marginY && p.y <= 1.0-marginY;
 }
 
 Corners constrainCornerMove(const Corners &from, const Corners &candidate,
                             int movedCorner, double marginX, double marginY)
 {
-    if (isValidQuad(candidate) && insideBounds(candidate,marginX,marginY))
+    // Only the actively dragged handle is subject to the canvas margin.
+    // Other corners may legitimately already sit on/outside that margin;
+    // they must never prevent this handle from moving.
+    auto acceptable = [&](const Corners &q) {
+        return isValidQuad(q) &&
+               pointInsideBounds(q[movedCorner], marginX, marginY);
+    };
+    if (acceptable(candidate))
         return candidate;
 
     double low=0.0, high=1.0;
@@ -146,7 +149,7 @@ Corners constrainCornerMove(const Corners &from, const Corners &candidate,
             (candidate[movedCorner].x-from[movedCorner].x)*t;
         test[movedCorner].y=from[movedCorner].y+
             (candidate[movedCorner].y-from[movedCorner].y)*t;
-        if (isValidQuad(test) && insideBounds(test,marginX,marginY)) {
+        if (acceptable(test)) {
             low=t;
             best=test;
         } else {
@@ -159,10 +162,17 @@ Corners constrainCornerMove(const Corners &from, const Corners &candidate,
 Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
                           int edge, double marginX, double marginY)
 {
-    if (isValidQuad(candidate) && insideBounds(candidate,marginX,marginY))
+    const int next=(edge+1)%4;
+    // Only the two endpoints of the dragged edge are constrained. A
+    // different corner at the canvas limit cannot lock this edge.
+    auto acceptable = [&](const Corners &q) {
+        return isValidQuad(q) &&
+               pointInsideBounds(q[edge], marginX, marginY) &&
+               pointInsideBounds(q[next], marginX, marginY);
+    };
+    if (acceptable(candidate))
         return candidate;
 
-    const int next=(edge+1)%4;
     double low=0.0, high=1.0;
     Corners best=from;
     for (int iteration=0; iteration<28; ++iteration) {
@@ -174,7 +184,7 @@ Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
             test[index].y=from[index].y+
                 (candidate[index].y-from[index].y)*t;
         }
-        if (isValidQuad(test) && insideBounds(test,marginX,marginY)) {
+        if (acceptable(test)) {
             low=t;
             best=test;
         } else {
