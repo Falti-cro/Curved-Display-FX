@@ -88,6 +88,10 @@ void pinfx_filter_update(void*data,obs_data_t*s){
     auto*c=static_cast<PinFXFilter*>(data);
     c->editMode=obs_data_get_bool(s,"edit_mode");
     load_transform(c,s);
+    // Keep the native filter-preview overlay synchronized with the edit-mode
+    // property. The callback is attached on the UI thread by queue_overlay_target().
+    queue_overlay_target(obs_filter_get_parent(c->filterSource),
+                         c->editMode.load(), false);
     blog(LOG_INFO,"[3D PinFX][SETTINGS] edit=%d zoom=%.3f TL=(%.4f,%.4f) TR=(%.4f,%.4f) BR=(%.4f,%.4f) BL=(%.4f,%.4f)",
          (int)c->editMode.load(),c->zoom,c->corners[0],c->corners[1],c->corners[2],c->corners[3],
          c->corners[4],c->corners[5],c->corners[6],c->corners[7]);
