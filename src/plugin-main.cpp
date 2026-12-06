@@ -243,6 +243,11 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
 
         gs_ortho(-1.0f, 1.0f, -1.0f, 1.0f,
                  -(float)(1 << 22), (float)(1 << 22));
+
+        // Exeldro's orthographic scale operation: scale the source in
+        // normalized source space around the canvas center, before mapping
+        // source pixels to the [-1,+1] capture texture.
+        gs_matrix_scale3f(c->zoom, c->zoom, 1.0f);
         gs_matrix_translate3f(-1.0f, -1.0f, 0.0f);
         gs_matrix_scale3f(2.0f / w, 2.0f / h, 1.0f);
 
