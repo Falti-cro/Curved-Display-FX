@@ -73,8 +73,10 @@ QRect canvasRectFor(QWidget *preview)
 }
 QPoint pointInCanvas(const QPointF &point, const QRect &rect)
 {
-    return QPoint(qRound(point.x() * rect.width()),
-                  qRound(point.y() * rect.height()));
+    // points are normalized to the OBS canvas, while the overlay covers the
+    // complete preview widget. Include the canvas' offset inside that widget.
+    return QPoint(rect.x() + qRound(point.x() * rect.width()),
+                  rect.y() + qRound(point.y() * rect.height()));
 }
 
 struct SelectionCheck {
