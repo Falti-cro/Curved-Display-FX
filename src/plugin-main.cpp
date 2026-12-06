@@ -37,12 +37,25 @@ struct PinFXFilter {
 PinFXPreviewOverlay *previewOverlay=nullptr;
 const char *pinfx_filter_name(void*){return "3D PinFX";}
 
-void queue_overlay_target(obs_source_t *parent,bool enabled,bool clear){
+void queue_overlay_target(obs_source_t *parent,bool clear){
     obs_source_t *ref=parent?obs_source_get_ref(parent):nullptr;
     QCoreApplication *app=QCoreApplication::instance();
     if(!app){if(ref)obs_source_release(ref);return;}
-    const bool ok=QMetaObject::invokeMethod(app,[ref,enabled,clear]{
-        if(previewOverlay&&ref){if(clear)previewOverlay->clearEditTarget(ref);else previewOverlay->setEditTarget(ref,enabled);}
+    const bool ok=QMetaObject::invokeMethod(app,[ref,clear]{
+        if(previewOverlay&&ref){if(clear)previewOverlay->clearEditTarget(ref);else previewOverlay->setEditTarget(ref,true);}
+        if(ref)obs_source_release(ref);
+    },Qt::QueuedConnection);
+    if(!ok&&ref)obs_source_release(ref);
+}
+void queue_overlay_filter(obs_source_t *filter){
+    obs_source_t *ref=filter?obs_source_get_ref(filter):nullptr;
+    QCoreApplication *app=QCoreApplication::instance();
+    if(!app){if(ref)obs_source_release(ref);return;}
+    const bool ok=QMetaObject::invokeMethod(app,[ref]{
+        if(previewOverlay&&ref){
+            obs_source_t *parent=obs_filter_get_parent(ref);
+            if(parent)previewOverlay->setEditTarget(parent,true);
+        }
         if(ref)obs_source_release(ref);
     },Qt::QueuedConnection);
     if(!ok&&ref)obs_source_release(ref);
@@ -56,8 +69,10 @@ void load_transform(PinFXFilter *c,obs_data_t *s){
 void *pinfx_filter_create(obs_data_t *s,obs_source_t *source){
     auto*c=new PinFXFilter;
     c->filterSource=obs_source_get_ref(source);
-    c->editMode=obs_data_get_bool(s,"edit_mode");
+    c->editMode=true;
     load_transform(c,s);
+    // Resolve the filter parent after OBS has completed filter insertion.
+    queue_overlay_filter(source);
     blog(LOG_INFO,"[3D PinFX][LIFECYCLE] create filter='%s' id='%s' edit=%d zoom=%.3f",
          obs_source_get_name(source),obs_source_get_id(source),(int)c->editMode.load(),c->zoom);
     return c;
@@ -71,15 +86,14 @@ void pinfx_filter_destroy(void *data){
     if(c->filterSource)obs_source_release(c->filterSource);
     delete c;
 }
-void pinfx_filter_remove(void*,obs_source_t *parent){if(parent)queue_overlay_target(parent,false,true);}
+void pinfx_filter_remove(void*,obs_source_t *parent){if(parent)queue_overlay_target(parent,true);}
 obs_properties_t *pinfx_filter_properties(void*){
     obs_properties_t*p=obs_properties_create();
-    obs_properties_add_bool(p,"edit_mode","Show Corner Pin Handles");
     obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
     return p;
 }
 void pinfx_filter_defaults(obs_data_t*s){
-    obs_data_set_default_bool(s,"edit_mode",false);obs_data_set_default_double(s,"zoom",1.0);
+    obs_data_set_default_double(s,"zoom",1.0);
     obs_data_set_default_double(s,"corner_tl_x",0);obs_data_set_default_double(s,"corner_tl_y",0);
     obs_data_set_default_double(s,"corner_tr_x",1);obs_data_set_default_double(s,"corner_tr_y",0);
     obs_data_set_default_double(s,"corner_br_x",1);obs_data_set_default_double(s,"corner_br_y",1);
@@ -87,14 +101,12 @@ void pinfx_filter_defaults(obs_data_t*s){
 }
 void pinfx_filter_update(void*data,obs_data_t*s){
     auto*c=static_cast<PinFXFilter*>(data);
-    c->editMode=obs_data_get_bool(s,"edit_mode");
+    c->editMode=true;
     load_transform(c,s);
-    // Keep the native filter-preview overlay synchronized with the edit-mode
-    // property. The callback is attached on the UI thread by queue_overlay_target().
-    queue_overlay_target(obs_filter_get_parent(c->filterSource),
-                         c->editMode.load(), false);
-    blog(LOG_INFO,"[3D PinFX][SETTINGS] edit=%d zoom=%.3f TL=(%.4f,%.4f) TR=(%.4f,%.4f) BR=(%.4f,%.4f) BL=(%.4f,%.4f)",
-         (int)c->editMode.load(),c->zoom,c->corners[0],c->corners[1],c->corners[2],c->corners[3],
+    // Handles are always enabled; refresh the target whenever OBS updates the filter.
+    queue_overlay_filter(c->filterSource);
+    blog(LOG_INFO,"[3D PinFX][SETTINGS] handles=always zoom=%.3f TL=(%.4f,%.4f) TR=(%.4f,%.4f) BR=(%.4f,%.4f) BL=(%.4f,%.4f)",
+         c->zoom,c->corners[0],c->corners[1],c->corners[2],c->corners[3],
          c->corners[4],c->corners[5],c->corners[6],c->corners[7]);
 }
 
