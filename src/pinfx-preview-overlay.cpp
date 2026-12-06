@@ -15,6 +15,7 @@
 #include <QWidget>
 
 #include <windows.h>
+#include "window-basic-preview.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,7 +23,7 @@
 
 namespace {
 constexpr int kPollIntervalMs = 100;
-constexpr int kPreviewEdgeSize = 13;
+constexpr int kPreviewEdgeSize = 10;
 constexpr double kLineWidth = 1.5;
 constexpr int kHandleRadius = 8;
 constexpr const char *kFilterId = "3d_pinfx_filter";
@@ -34,27 +35,42 @@ QRect canvasRectFor(QWidget *preview)
 
     obs_video_info vi{};
     if (!obs_get_video_info(&vi) || !vi.base_width || !vi.base_height)
-        return preview->rect();
+        return {};
 
-    // OBSBasic::ResizePreview() reserves PREVIEW_EDGE_SIZE (13 px) on
-    // every side before calculating the fitted preview viewport.
-    // OBS stores previewX/Y and previewScale in physical pixels.
+    // Use the same public preview settings OBSBasic::ResizePreview uses.
+    // OBS 28.1.2 computes this viewport in physical pixels.
+    auto *obsPreview = reinterpret_cast<OBSBasicPreview *>(preview);
     const double dpr = preview->devicePixelRatioF();
     const int pixelWidth = qRound(preview->width() * dpr);
     const int pixelHeight = qRound(preview->height() * dpr);
     const int availableWidth = std::max(1, pixelWidth - 2 * kPreviewEdgeSize);
     const int availableHeight = std::max(1, pixelHeight - 2 * kPreviewEdgeSize);
-    const double scale = std::min(double(availableWidth) / vi.base_width,
-                                  double(availableHeight) / vi.base_height);
-    const int width = qRound(vi.base_width * scale / dpr);
-    const int height = qRound(vi.base_height * scale / dpr);
-    const int x = qRound((kPreviewEdgeSize +
-                          (availableWidth - vi.base_width * scale) / 2.0) / dpr);
-    const int y = qRound((kPreviewEdgeSize +
-                          (availableHeight - vi.base_height * scale) / 2.0) / dpr);
-    return QRect(x, y, width, height);
-}
 
+    double scale = 0.0;
+    double x = 0.0;
+    double y = 0.0;
+
+    if (obsPreview->IsFixedScaling()) {
+        // Preview Scaling -> Canvas: retain the selected zoom and pan.
+        scale = obsPreview->GetScalingAmount();
+        x = (availableWidth - double(vi.base_width) * scale) / 2.0 +
+            obsPreview->GetScrollX() + kPreviewEdgeSize;
+        y = (availableHeight - double(vi.base_height) * scale) / 2.0 +
+            obsPreview->GetScrollY() + kPreviewEdgeSize;
+    } else {
+        // Preview Scaling -> Scale to Window: fit the canvas in the viewport.
+        scale = std::min(double(availableWidth) / vi.base_width,
+                         double(availableHeight) / vi.base_height);
+        x = (availableWidth - double(vi.base_width) * scale) / 2.0 +
+            kPreviewEdgeSize;
+        y = (availableHeight - double(vi.base_height) * scale) / 2.0 +
+            kPreviewEdgeSize;
+    }
+
+    return QRect(qRound(x / dpr), qRound(y / dpr),
+                 qRound(double(vi.base_width) * scale / dpr),
+                 qRound(double(vi.base_height) * scale / dpr));
+}
 QPoint pointInCanvas(const QPointF &point, const QRect &rect)
 {
     return QPoint(qRound(point.x() * rect.width()),
