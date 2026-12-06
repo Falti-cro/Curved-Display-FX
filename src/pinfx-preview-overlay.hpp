@@ -4,23 +4,39 @@
 #include <QPointer>
 #include <QTimer>
 #include <QWidget>
+#include <QWindow>
 
-struct obs_source;
+#include <mutex>
+
+#include <obs.h>
 
 class PinFXPreviewOverlay final : public QObject {
 public:
     explicit PinFXPreviewOverlay(QObject *parent = nullptr);
     ~PinFXPreviewOverlay() override;
+
     void start();
     void setEditTarget(obs_source *source, bool enabled);
     void clearEditTarget(obs_source *source);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     void tick();
+    void detachDrawCallback();
+    static void drawPreview(void *data, uint32_t cx, uint32_t cy);
+    void drawHandles(uint32_t cx, uint32_t cy);
+
     QTimer scanTimer;
     QPointer<QWidget> filtersWindow;
-    QPointer<QWidget> previewDisplay;
-    QPointer<QWidget> overlay;
-    obs_source *targetSource = nullptr;
-    obs_source *filterSource = nullptr;
+    QPointer<QWidget> displayWidget;
+    QPointer<QWindow> displayWindow;
+
+    std::mutex stateMutex;
+    obs_source_t *targetSource = nullptr;
+    obs_source_t *filterSource = nullptr;
+    obs_display_t *displayHandle = nullptr;
     bool editMode = false;
+    int draggingCorner = -1;
 };
