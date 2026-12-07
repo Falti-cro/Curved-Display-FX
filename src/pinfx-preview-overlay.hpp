@@ -39,6 +39,7 @@ private:
     Qt::CursorShape edgeShiftCursor = Qt::ArrowCursor;
     bool shiftCursorShiftDown = false;
     bool hoveringEdge = false;
+    bool hoveringCorner = false;
     QPointer<QWidget> filtersWindow;
     QPointer<QWidget> displayWidget;
     QPointer<QWindow> displayWindow;
