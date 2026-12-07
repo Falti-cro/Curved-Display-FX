@@ -244,16 +244,23 @@ Point mapPoint(const double h[8], double u, double v)
 // Match the source-space rotation used by the filter capture. Rotation is
 // performed in pixel coordinates so non-square sources are not distorted.
 Point rotateSourcePoint(double u, double v, double angleDegrees,
-                        uint32_t sourceW, uint32_t sourceH)
+                        double zoom, uint32_t sourceW, uint32_t sourceH)
 {
     constexpr double pi = 3.14159265358979323846;
     const double angle = angleDegrees * pi / 180.0;
     const double cs = std::cos(angle);
     const double sn = std::sin(angle);
+    const double rotatedWidth = zoom *
+        (std::abs(cs) * sourceW + std::abs(sn) * sourceH);
+    const double rotatedHeight = zoom *
+        (std::abs(sn) * sourceW + std::abs(cs) * sourceH);
+    const double fit = std::min({1.0,
+        (double)sourceW / std::max(rotatedWidth, 1.0),
+        (double)sourceH / std::max(rotatedHeight, 1.0)});
     const double x = (u - 0.5) * (double)sourceW;
     const double y = (v - 0.5) * (double)sourceH;
-    return {0.5 + (cs*x - sn*y) / (double)sourceW,
-            0.5 + (sn*x + cs*y) / (double)sourceH};
+    return {0.5 + (cs*x - sn*y) * fit / (double)sourceW,
+            0.5 + (sn*x + cs*y) * fit / (double)sourceH};
 }
 
 Rect fittedImageRect(uint32_t sourceW, uint32_t sourceH,
@@ -706,10 +713,10 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     }
     const double inset = (1.0 - zoom) * 0.5;
     const Point sourceCorners[4] = {
-        rotateSourcePoint(inset, inset, rotation, sourceW, sourceH),
-        rotateSourcePoint(1.0-inset, inset, rotation, sourceW, sourceH),
-        rotateSourcePoint(1.0-inset, 1.0-inset, rotation, sourceW, sourceH),
-        rotateSourcePoint(inset, 1.0-inset, rotation, sourceW, sourceH)
+        rotateSourcePoint(inset, inset, rotation, zoom, sourceW, sourceH),
+        rotateSourcePoint(1.0-inset, inset, rotation, zoom, sourceW, sourceH),
+        rotateSourcePoint(1.0-inset, 1.0-inset, rotation, zoom, sourceW, sourceH),
+        rotateSourcePoint(inset, 1.0-inset, rotation, zoom, sourceW, sourceH)
     };
     const Point imageCorners[4] = {
         mapPoint(homography, sourceCorners[0].x, sourceCorners[0].y),
@@ -872,10 +879,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         const uint32_t sourceW = obs_source_get_base_width(source);
         const uint32_t sourceH = obs_source_get_base_height(source);
         const Point sourceCorners[4] = {
-            rotateSourcePoint(inset, inset, rotation, sourceW, sourceH),
-            rotateSourcePoint(1.0-inset, inset, rotation, sourceW, sourceH),
-            rotateSourcePoint(1.0-inset, 1.0-inset, rotation, sourceW, sourceH),
-            rotateSourcePoint(inset, 1.0-inset, rotation, sourceW, sourceH)
+            rotateSourcePoint(inset, inset, rotation, zoom, sourceW, sourceH),
+            rotateSourcePoint(1.0-inset, inset, rotation, zoom, sourceW, sourceH),
+            rotateSourcePoint(1.0-inset, 1.0-inset, rotation, zoom, sourceW, sourceH),
+            rotateSourcePoint(inset, 1.0-inset, rotation, zoom, sourceW, sourceH)
         };
         const Point imageCorners[4] = {
             mapPoint(homography,sourceCorners[0].x,sourceCorners[0].y),
