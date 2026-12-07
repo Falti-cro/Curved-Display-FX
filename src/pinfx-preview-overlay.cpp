@@ -472,13 +472,10 @@ void PinFXPreviewOverlay::clearEditTarget(obs_source *source)
 void PinFXPreviewOverlay::detachDrawCallback()
 {
     obs_display_t *oldDisplay = nullptr;
-    obs_display_t *oldMainPreview = nullptr;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
         oldDisplay = displayHandle;
         displayHandle = nullptr;
-        oldMainPreview = mainPreviewHandle;
-        mainPreviewHandle = nullptr;
     }
     if (oldDisplay) {
         // Restore the OBS preview widget's original theme background while
@@ -490,8 +487,6 @@ void PinFXPreviewOverlay::detachDrawCallback()
         }
         obs_display_remove_draw_callback(oldDisplay, drawPreview, this);
     }
-    if (oldMainPreview)
-        obs_display_remove_draw_callback(oldMainPreview, drawMainPreview, this);
     hasOriginalDisplayBackgroundColor = false;
 }
 
@@ -514,43 +509,6 @@ void PinFXPreviewOverlay::tick()
     }
 
     const QString name = QString::fromUtf8(obs_source_get_name(target));
-
-    // The main OBS preview is a separate display from the filter editor.
-    // Attach guide drawing only there; the filter's video output remains clean.
-    QWidget *mainWindow = nullptr;
-    for (QWidget *top : QApplication::topLevelWidgets()) {
-        if (top->isVisible() &&
-            QString::fromLatin1(top->metaObject()->className()) == "OBSBasic") {
-            mainWindow = top;
-            break;
-        }
-    }
-    OBSQTDisplay *mainPreview = nullptr;
-    if (mainWindow) {
-        for (QWidget *child : mainWindow->findChildren<QWidget *>()) {
-            if (QString::fromLatin1(child->metaObject()->className()) == "OBSBasicPreview") {
-                mainPreview = static_cast<OBSQTDisplay *>(child);
-                break;
-            }
-        }
-    }
-    obs_display_t *newMainHandle = mainPreview ? mainPreview->GetDisplay() : nullptr;
-    obs_display_t *oldMainHandle = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(stateMutex);
-        oldMainHandle = mainPreviewHandle;
-        if (oldMainHandle != newMainHandle)
-            mainPreviewHandle = nullptr;
-    }
-    if (oldMainHandle && oldMainHandle != newMainHandle)
-        obs_display_remove_draw_callback(oldMainHandle, drawMainPreview, this);
-    if (newMainHandle && oldMainHandle != newMainHandle) {
-        {
-            std::lock_guard<std::mutex> lock(stateMutex);
-            mainPreviewHandle = newMainHandle;
-        }
-        obs_display_add_draw_callback(newMainHandle, drawMainPreview, this);
-    }
 
     QWidget *window = nullptr;
     for (QWidget *w : QApplication::topLevelWidgets()) {
@@ -675,183 +633,6 @@ void PinFXPreviewOverlay::drawPreview(void *data, uint32_t cx, uint32_t cy)
 {
     static_cast<PinFXPreviewOverlay *>(data)->drawHandles(cx, cy);
 }
-
-namespace {
-struct GuideFindData {
-    obs_source_t *target = nullptr;
-    obs_sceneitem_t *item = nullptr;
-};
-bool findGuideItem(obs_scene_t *, obs_sceneitem_t *item, void *param)
-{
-    auto *find = static_cast<GuideFindData *>(param);
-    if (obs_sceneitem_get_source(item) == find->target) {
-        find->item = item;
-        return false;
-    }
-    return true;
-}
-
-bool clipGuideLine(const Vec2 &a, const Vec2 &b, double width, double height,
-                   Vec2 &outA, Vec2 &outB)
-{
-    const double dx = b.x - a.x, dy = b.y - a.y;
-    double t0 = 0.0, t1 = 1.0;
-    auto clip = [&](double p, double q) {
-        if (std::abs(p) < 1.0e-12)
-            return q >= 0.0;
-        const double t = q / p;
-        if (p < 0.0) t0 = std::max(t0, t);
-        else t1 = std::min(t1, t);
-        return t0 <= t1;
-    };
-    if (!clip(-dx, a.x) || !clip(dx, width - a.x) ||
-        !clip(-dy, a.y) || !clip(dy, height - a.y))
-        return false;
-    outA = {a.x + t0 * dx, a.y + t0 * dy};
-    outB = {a.x + t1 * dx, a.y + t1 * dy};
-    return true;
-}
-
-void emitGuideLine(const Vec2 &a, const Vec2 &b, double width)
-{
-    const double dx = b.x - a.x, dy = b.y - a.y;
-    const double length = std::hypot(dx, dy);
-    if (length < 1.0e-6)
-        return;
-    const double nx = -dy / length * width * 0.5;
-    const double ny =  dx / length * width * 0.5;
-    const Vec2 p0{a.x + nx, a.y + ny};
-    const Vec2 p1{b.x + nx, b.y + ny};
-    const Vec2 p2{b.x - nx, b.y - ny};
-    const Vec2 p3{a.x - nx, a.y - ny};
-    triangle(p0, p1, p2);
-    triangle(p0, p2, p3);
-}
-}
-
-void PinFXPreviewOverlay::drawMainPreview(void *data, uint32_t cx, uint32_t cy)
-{
-    static_cast<PinFXPreviewOverlay *>(data)->drawPerspectiveGuides(cx, cy);
-}
-
-void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t cx, uint32_t cy)
-{
-    if (!cx || !cy)
-        return;
-
-    obs_source_t *filter = nullptr;
-    obs_source_t *source = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(stateMutex);
-        if (!editMode)
-            return;
-        if (filterSource)
-            filter = obs_weak_source_get_source(filterSource);
-        if (targetSource)
-            source = obs_weak_source_get_source(targetSource);
-    }
-    if (!filter || !source) {
-        if (filter) obs_source_release(filter);
-        if (source) obs_source_release(source);
-        return;
-    }
-
-    obs_data_t *settings = obs_source_get_settings(filter);
-    const bool show = obs_data_get_bool(settings, "show_guides");
-    const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
-    obs_data_release(settings);
-    if (!show) {
-        obs_source_release(source);
-        obs_source_release(filter);
-        return;
-    }
-
-    obs_source_t *sceneSource = obs_frontend_get_current_scene();
-    obs_scene_t *scene = sceneSource ? obs_scene_from_source(sceneSource) : nullptr;
-    obs_video_info ovi{};
-    if (!scene || !obs_get_video_info(&ovi) || !ovi.base_width || !ovi.base_height) {
-        if (sceneSource) obs_source_release(sceneSource);
-        obs_source_release(source);
-        obs_source_release(filter);
-        return;
-    }
-
-    GuideFindData find{source, nullptr};
-    obs_scene_enum_items(scene, findGuideItem, &find);
-    if (sceneSource) obs_source_release(sceneSource);
-    if (!find.item || !obs_sceneitem_visible(find.item)) {
-        obs_source_release(source);
-        obs_source_release(filter);
-        return;
-    }
-
-    double homography[8];
-    if (!solveHomography(readCorners(filter), homography)) {
-        obs_source_release(source);
-        obs_source_release(filter);
-        return;
-    }
-
-    matrix4 boxTransform;
-    obs_sceneitem_get_box_transform(find.item, &boxTransform);
-    const double inset = (1.0 - zoom) * 0.5;
-    const Point sourcePoints[8] = {
-        {inset, inset}, {1.0-inset, inset},
-        {1.0-inset, 1.0-inset}, {inset, 1.0-inset},
-        {0.5, inset}, {1.0-inset, 0.5},
-        {0.5, 1.0-inset}, {inset, 0.5}
-    };
-    Vec2 points[8];
-    const Rect displayRect = fittedImageRect(ovi.base_width, ovi.base_height, cx, cy);
-    for (int i = 0; i < 8; ++i) {
-        const Point warped = mapPoint(homography, sourcePoints[i].x, sourcePoints[i].y);
-        vec3 local, transformed;
-        vec3_set(&local, (float)warped.x, (float)warped.y, 0.0f);
-        vec3_transform(&transformed, &local, &boxTransform);
-        points[i] = {
-            displayRect.x + transformed.x * displayRect.w / ovi.base_width,
-            displayRect.y + transformed.y * displayRect.h / ovi.base_height
-        };
-    }
-
-    gs_viewport_push();
-    gs_projection_push();
-    gs_matrix_push();
-    gs_set_viewport(0, 0, (int)cx, (int)cy);
-    gs_ortho(0.0f, (float)cx, 0.0f, (float)cy, -100.0f, 100.0f);
-    gs_blend_state_push();
-    gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
-
-    gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
-    gs_eparam_t *colorParam = solid ? gs_effect_get_param_by_name(solid, "color") : nullptr;
-    if (solid && colorParam) {
-        struct vec4 color;
-        vec4_set(&color, 0.10f, 0.82f, 1.0f, 0.92f);
-        gs_effect_set_vec4(colorParam, &color);
-        while (gs_effect_loop(solid, "Solid")) {
-            gs_render_start(true);
-            // Four image-edge lines plus the horizontal and vertical center guides.
-            const int segments[6][2] = {
-                {0,1}, {1,2}, {2,3}, {3,0}, {4,6}, {5,7}
-            };
-            for (const auto &segment : segments) {
-                Vec2 a, b;
-                if (clipGuideLine(points[segment[0]], points[segment[1]],
-                                  (double)cx, (double)cy, a, b))
-                    emitGuideLine(a, b, 1.5);
-            }
-            gs_render_stop(GS_TRIS);
-        }
-    }
-
-    gs_blend_state_pop();
-    gs_matrix_pop();
-    gs_projection_pop();
-    gs_viewport_pop();
-    obs_source_release(source);
-    obs_source_release(filter);
-}
-
 
 namespace {
 bool shouldLogShiftDrag()
