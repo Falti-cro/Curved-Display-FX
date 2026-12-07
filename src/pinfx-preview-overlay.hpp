@@ -27,6 +27,7 @@ protected:
 
 private:
     void tick();
+    bool applyFilterWindowLayout(QWidget *window);
     void detachDrawCallback();
     void resetForSceneCollection();
     static void frontendEvent(enum obs_frontend_event event, void *data);
