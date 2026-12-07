@@ -727,10 +727,10 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         const double frameThickness = 3.0;
         vec4_set(&color, 0.92f, 0.10f, 0.10f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
-            rectOutline(canvas.x + frameThickness * 0.5,
-                        canvas.y + frameThickness * 0.5,
-                        canvas.w - frameThickness,
-                        canvas.h - frameThickness,
+            // Pixel alignment calibrated from the OBS preview capture:
+            // top -2 px, bottom +1 px, left -1 px, right +2 px.
+            rectOutline(canvas.x - 1.0, canvas.y - 2.0,
+                        canvas.w + 3.0, canvas.h + 3.0,
                         frameThickness);
         });
 
@@ -1167,8 +1167,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                         candidate[index].y+=dy;
                     }
                 }
-                const double marginX = 7.5 * dpr / r.w;
-                const double marginY = 7.5 * dpr / r.h;
+                // Edge handles, like corner handles, may reach the exact
+                // source boundary. No hidden 7.5 px safety inset.
+                constexpr double marginX = 0.0;
+                constexpr double marginY = 0.0;
                 const Corners limited=constrainEdgeMove(
                     visible,candidate,draggingEdge,marginX,marginY,false);
                 Point src[4],dst[4];
