@@ -359,13 +359,20 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
     const double angle = (double)c->rotation * 0.017453292519943295;
     const double cs = std::cos(angle);
     const double sn = std::sin(angle);
+    const double rotatedWidth = zoom * (std::abs(cs) * width + std::abs(sn) * height);
+    const double rotatedHeight = zoom * (std::abs(sn) * width + std::abs(cs) * height);
+    const double rotationFit = std::min({1.0,
+        (double)width / std::max(rotatedWidth, 1.0),
+        (double)height / std::max(rotatedHeight, 1.0)});
+    const double cs = std::cos(angle);
+    const double sn = std::sin(angle);
     auto rotateSourcePoint = [&](double u, double v) {
         // Rotate in source-pixel space, not normalized square space, so
         // non-square sources keep their correct geometry.
         const double x = (u - 0.5) * (double)width;
         const double y = (v - 0.5) * (double)height;
-        const double rx = cs*x - sn*y;
-        const double ry = sn*x + cs*y;
+        const double rx = (cs*x - sn*y) * rotationFit;
+        const double ry = (sn*x + cs*y) * rotationFit;
         return Point{0.5 + rx/(double)width, 0.5 + ry/(double)height};
     };
     const Point rotated[4] = {
@@ -676,7 +683,17 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
             gs_matrix_scale3f(2.0f / w, 2.0f / h, 1.0f);
             gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f,
                               c->rotation * 0.017453292519943295f);
-            gs_matrix_scale3f(w * 0.5f, h * 0.5f, 1.0f);
+            const float cs = std::cos(c->rotation * 0.017453292519943295f);
+            const float sn = std::sin(c->rotation * 0.017453292519943295f);
+            const float rotatedWidth = c->zoom *
+                (std::abs(cs) * w + std::abs(sn) * h);
+            const float rotatedHeight = c->zoom *
+                (std::abs(sn) * w + std::abs(cs) * h);
+            const float rotationFit = std::min({1.0f,
+                w / std::max(rotatedWidth, 1.0f),
+                h / std::max(rotatedHeight, 1.0f)});
+            gs_matrix_scale3f(w * 0.5f * rotationFit,
+                              h * 0.5f * rotationFit, 1.0f);
         }
         gs_matrix_translate3f(-1.0f, -1.0f, 0.0f);
         gs_matrix_scale3f(2.0f / w, 2.0f / h, 1.0f);
