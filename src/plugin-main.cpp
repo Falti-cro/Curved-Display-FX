@@ -360,9 +360,13 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
     const double cs = std::cos(angle);
     const double sn = std::sin(angle);
     auto rotateSourcePoint = [&](double u, double v) {
-        const double x = u - 0.5;
-        const double y = v - 0.5;
-        return Point{0.5 + cs*x - sn*y, 0.5 + sn*x + cs*y};
+        // Rotate in source-pixel space, not normalized square space, so
+        // non-square sources keep their correct geometry.
+        const double x = (u - 0.5) * (double)width;
+        const double y = (v - 0.5) * (double)height;
+        const double rx = cs*x - sn*y;
+        const double ry = sn*x + cs*y;
+        return Point{0.5 + rx/(double)width, 0.5 + ry/(double)height};
     };
     const Point rotated[4] = {
         rotateSourcePoint(inset, inset),
@@ -666,8 +670,14 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
         // normalized source space around the canvas center, before mapping
         // source pixels to the [-1,+1] capture texture.
         gs_matrix_scale3f(c->zoom, c->zoom, 1.0f);
-        gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f,
-                          c->rotation * 0.017453292519943295f);
+        if (std::abs(c->rotation) > 0.0001f) {
+            // Aspect-correct rotation in source-pixel space around the
+            // source center. Keep the zero-rotation render path unchanged.
+            gs_matrix_scale3f(2.0f / w, 2.0f / h, 1.0f);
+            gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f,
+                              c->rotation * 0.017453292519943295f);
+            gs_matrix_scale3f(w * 0.5f, h * 0.5f, 1.0f);
+        }
         gs_matrix_translate3f(-1.0f, -1.0f, 0.0f);
         gs_matrix_scale3f(2.0f / w, 2.0f / h, 1.0f);
 
