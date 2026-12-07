@@ -156,7 +156,7 @@ obs_properties_t *pinfx_filter_properties(void *data){
     obs_properties_t*p=obs_properties_create();
     // OBS renders this as a native, single-line information label below its preview.
     obs_property_t *shiftHint = obs_properties_add_text(
-        p,"shift_hint","Hold SHIFT to move sides parallel, hold SHIFT or ALT to move corners in only one dimension, hold a corner with the left mouse button and use the arrow keys to move it",OBS_TEXT_INFO);
+        p,"shift_hint","Hold SHIFT to move sides parallel.\nHold SHIFT or ALT to move corners in only one dimension.\nMove corners freely with the mouse; while holding a corner, use the arrow keys for precise 1-pixel adjustments.",OBS_TEXT_INFO);
     obs_property_text_set_info_type(shiftHint,OBS_TEXT_INFO_NORMAL);
     obs_property_text_set_info_word_wrap(shiftHint,false);
     obs_properties_t *guides = obs_properties_create();
