@@ -12,6 +12,7 @@
 #include <QCursor>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QLabel>
 #include <QGroupBox>
 #include <QGridLayout>
 #include <QFormLayout>
@@ -568,6 +569,15 @@ void PinFXPreviewOverlay::tick()
     }
     filtersWindow = window;
     if (window) {
+        // Keep the one-line Shift hint left-aligned and let its label fill the
+        // available field width; OBS' default QLabel size can appear centered.
+        for (QLabel *label : window->findChildren<QLabel *>()) {
+            if (label->text() == QStringLiteral("Hold SHIFT to move sides parallel")) {
+                label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+                label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+            }
+        }
+
         // OBS 28 builds every group with a QFormLayout and stacks button
         // properties vertically. Replace only the Transform group's layout
         // with a native QGridLayout, keeping the original OBS QPushButtons
@@ -605,8 +615,10 @@ void PinFXPreviewOverlay::tick()
             delete form;
 
             auto *grid = new QGridLayout(group);
-            grid->setContentsMargins(marginsLeft, marginsTop,
-                                     marginsRight, marginsBottom);
+            // Match the reference layout: more breathing room on the
+            // left of the grid, while keeping the right inset compact.
+            grid->setContentsMargins(24, marginsTop,
+                                     8, marginsBottom);
             grid->setHorizontalSpacing(8);
             grid->setVerticalSpacing(6);
             grid->setColumnStretch(0, 1);
