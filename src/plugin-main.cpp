@@ -364,8 +364,6 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
     const double rotationFit = std::min({1.0,
         (double)width / std::max(rotatedWidth, 1.0),
         (double)height / std::max(rotatedHeight, 1.0)});
-    const double cs = std::cos(angle);
-    const double sn = std::sin(angle);
     auto rotateSourcePoint = [&](double u, double v) {
         // Rotate in source-pixel space, not normalized square space, so
         // non-square sources keep their correct geometry.
