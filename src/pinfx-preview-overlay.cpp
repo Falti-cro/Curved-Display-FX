@@ -706,10 +706,13 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         // The movable image area is the source-aspect rectangle used by
         // the drag-coordinate mapping below. Keep the surrounding OBS preview
         // in its original grey and use black only inside this usable canvas.
-        const uint32_t bg = originalDisplayBackgroundColor;
-        const float bgR = ((bg >> 16) & 0xFF) / 255.0f;
+        // OBS 28's native preview background grey (qt-display.hpp).
+        // Use the actual OBS constant rather than a cached display value:
+        // the display background is temporarily black while this overlay is active.
+        const uint32_t bg = GREY_COLOR_BACKGROUND;
+        const float bgR = (bg & 0xFF) / 255.0f;
         const float bgG = ((bg >> 8) & 0xFF) / 255.0f;
-        const float bgB = (bg & 0xFF) / 255.0f;
+        const float bgB = ((bg >> 16) & 0xFF) / 255.0f;
         const Rect canvas = r;
         vec4_set(&color, bgR, bgG, bgB, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
@@ -1073,8 +1076,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     maxY = std::max(maxY, startCorners[i].y);
                 }
             }
-            const double marginX = 7.5 * dpr / r.w;
-            const double marginY = 7.5 * dpr / r.h;
+            // Whole-source dragging must reach the exact canvas edges.
+            // No safety inset: the visible quad may touch x/y = 0 or 1.
+            constexpr double marginX = 0.0;
+            constexpr double marginY = 0.0;
             const double minDx = marginX - minX, maxDx = 1.0 - marginX - maxX;
             const double minDy = marginY - minY, maxDy = 1.0 - marginY - maxY;
             if (shiftHeld && shouldLogShiftDrag())
