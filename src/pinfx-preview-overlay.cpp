@@ -571,6 +571,36 @@ bool PinFXPreviewOverlay::applyFilterWindowLayout(QWidget *window)
             window->findChild<QWidget *>(QStringLiteral("PropertiesContainer"));
         auto *propertiesForm = propertiesContainer
             ? qobject_cast<QFormLayout *>(propertiesContainer->layout()) : nullptr;
+        if (!propertiesForm)
+            return false;
+
+        bool hintFound = false;
+        for (QLabel *label : window->findChildren<QLabel *>()) {
+            if (label->text().startsWith(QStringLiteral(
+                    "Hold SHIFT to move sides parallel."))) {
+                hintFound = true;
+                break;
+            }
+        }
+        bool guidesCheckFound = false;
+        for (QCheckBox *check : window->findChildren<QCheckBox *>()) {
+            if (check->text() == QStringLiteral(
+                    "Show perspective guides inside image")) {
+                guidesCheckFound = true;
+                break;
+            }
+        }
+        QGroupBox *transformGroup = nullptr;
+        for (QGroupBox *group : window->findChildren<QGroupBox *>()) {
+            if (group->title() == QStringLiteral("Standard Transformations")) {
+                transformGroup = group;
+                break;
+            }
+        }
+        if (!hintFound || !guidesCheckFound || !transformGroup ||
+            window->findChildren<QDoubleSpinBox *>().size() < 2)
+            return false;
+
         for (QLabel *label : window->findChildren<QLabel *>()) {
             if (label->text().startsWith(QStringLiteral(
                     "Hold SHIFT to move sides parallel."))) {
@@ -664,9 +694,7 @@ bool PinFXPreviewOverlay::applyFilterWindowLayout(QWidget *window)
             if (group->property("pinfxGridLayoutInstalled").toBool())
                 continue;
 
-            const int marginsLeft = form->contentsMargins().left();
             const int marginsTop = form->contentsMargins().top();
-            const int marginsRight = form->contentsMargins().right();
             const int marginsBottom = form->contentsMargins().bottom();
             while (form->count() > 0) {
                 QLayoutItem *item = form->takeAt(form->count() - 1);
