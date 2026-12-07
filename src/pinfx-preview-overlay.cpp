@@ -703,13 +703,34 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     if (solid && colorParam) {
         struct vec4 color;
 
-        // Red frame marks the complete usable preview canvas, independent
-        // of the current source position, zoom, or perspective transform.
+        // The movable image area is the source-aspect rectangle used by
+        // the drag-coordinate mapping below. Keep the surrounding OBS preview
+        // in its original grey and use black only inside this usable canvas.
+        const uint32_t bg = originalDisplayBackgroundColor;
+        const float bgR = ((bg >> 16) & 0xFF) / 255.0f;
+        const float bgG = ((bg >> 8) & 0xFF) / 255.0f;
+        const float bgB = (bg & 0xFF) / 255.0f;
+        const Rect canvas = r;
+        vec4_set(&color, bgR, bgG, bgB, 1.0f);
+        drawSolid(solid, colorParam, color, [&] {
+            // Letterbox/pillarbox areas outside the movable canvas.
+            filledRect(0.0, 0.0, cx, std::max(0.0, canvas.y));
+            filledRect(0.0, canvas.y + canvas.h, cx,
+                       std::max(0.0, cy - (canvas.y + canvas.h)));
+            filledRect(0.0, canvas.y, std::max(0.0, canvas.x), canvas.h);
+            filledRect(canvas.x + canvas.w, canvas.y,
+                       std::max(0.0, cx - (canvas.x + canvas.w)), canvas.h);
+        });
+
+        // Red frame follows exactly the same fitted rectangle used by corner
+        // hit-testing and dragging; it does not move with the poster.
         const double frameThickness = 3.0;
         vec4_set(&color, 0.92f, 0.10f, 0.10f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
-            rectOutline(frameThickness * 0.5, frameThickness * 0.5,
-                        cx - frameThickness, cy - frameThickness,
+            rectOutline(canvas.x + frameThickness * 0.5,
+                        canvas.y + frameThickness * 0.5,
+                        canvas.w - frameThickness,
+                        canvas.h - frameThickness,
                         frameThickness);
         });
 
