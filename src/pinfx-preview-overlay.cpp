@@ -113,8 +113,7 @@ bool pointWithinOrMovingInward(const Corner &from, const Corner &to,
 }
 
 Corners constrainCornerMove(const Corners &from, const Corners &candidate,
-                            int movedCorner, double marginX, double marginY,
-                            bool allowOutside)
+                            int movedCorner, double marginX, double marginY)
 {
     // Every visible corner must stay inside the source bounds, regardless
     // of which handle is dragged or whether Shift is held. If a corner is
@@ -152,10 +151,8 @@ Corners constrainCornerMove(const Corners &from, const Corners &candidate,
 }
 
 Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
-                          int edge, double marginX, double marginY,
-                          bool allowOutside)
+                          int edge, double marginX, double marginY)
 {
-    const int next=(edge+1)%4;
     // Both endpoints of the moved edge and the two untouched corners are
     // checked in both axes. Shift changes the movement direction only; it
     // never disables the source-canvas boundary.
@@ -1204,7 +1201,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 constexpr double marginX = 0.0;
                 constexpr double marginY = 0.0;
                 const Corners limited=constrainEdgeMove(
-                    visible,candidate,draggingEdge,marginX,marginY,false);
+                    visible,candidate,draggingEdge,marginX,marginY);
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
                     src[i]=inner[i];
@@ -1270,12 +1267,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     std::clamp(targetY,marginY,1.0-marginY)
                 };
 
-                // Shift bypasses the canvas bounds, but never permits the
-                // quad to become degenerate or invert its winding.
-                // SHIFT changes the drag mode, not the canvas boundary.
-                // Keep the dragged corner inside the preview bounding box.
+                // The shared constraint keeps all four visible corners inside
+                // the source bounds and preserves a valid, non-inverted quad.
                 const Corners limited=constrainCornerMove(
-                    visible,candidate,draggingCorner,marginX,marginY,false);
+                    visible,candidate,draggingCorner,marginX,marginY);
 
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
