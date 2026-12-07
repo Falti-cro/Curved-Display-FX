@@ -113,7 +113,7 @@ bool pointWithinOrMovingInward(const Corner &from, const Corner &to,
 }
 
 Corners constrainCornerMove(const Corners &from, const Corners &candidate,
-                            int movedCorner, double marginX, double marginY)
+                            double marginX, double marginY)
 {
     // Every visible corner must stay inside the source bounds, regardless
     // of which handle is dragged or whether Shift is held. If a corner is
@@ -1270,7 +1270,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 // The shared constraint keeps all four visible corners inside
                 // the source bounds and preserves a valid, non-inverted quad.
                 const Corners limited=constrainCornerMove(
-                    visible,candidate,draggingCorner,marginX,marginY);
+                    visible,candidate,marginX,marginY);
 
                 Point src[4],dst[4];
                 for (int i=0;i<4;++i) {
