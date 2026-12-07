@@ -92,17 +92,28 @@ bool isValidQuad(const Corners &q)
     return std::isfinite(signedArea) && signedArea > minCross*4.0;
 }
 
+double distanceOutside(double value, double minimum, double maximum)
+{
+    if (value < minimum)
+        return minimum - value;
+    if (value > maximum)
+        return value - maximum;
+    return 0.0;
+}
+
 bool coordinateWithinOrMovingInward(double from, double to,
                                      double minimum, double maximum)
 {
-    // A handle can already be beyond the soft margin because of perspective
-    // mapping or a previously valid transform. Do not trap it there: allow
-    // movement back toward the canvas, while forbidding movement farther out.
-    if (from < minimum)
-        return to >= from && to <= maximum;
-    if (from > maximum)
-        return to <= from && to >= minimum;
-    return to >= minimum && to <= maximum;
+    // When the current point is inside the source bounds, the candidate must
+    // remain inside. If it is already outside, permit any movement that
+    // reduces its distance to the bounds. Do not require each coordinate to
+    // move monotonically: a valid diagonal/perspective edge drag can move one
+    // coordinate slightly outward while moving the point inward overall.
+    const double fromOutside = distanceOutside(from, minimum, maximum);
+    const double toOutside = distanceOutside(to, minimum, maximum);
+    if (fromOutside <= 1.0e-9)
+        return toOutside <= 1.0e-9;
+    return toOutside < fromOutside;
 }
 
 bool pointWithinOrMovingInward(const Corner &from, const Corner &to,
