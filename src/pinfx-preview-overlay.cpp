@@ -12,6 +12,7 @@
 #include <QCursor>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QCheckBox>
 #include <QLabel>
 #include <QGroupBox>
 #include <QDoubleSpinBox>
@@ -595,7 +596,8 @@ void PinFXPreviewOverlay::tick()
         auto *propertiesForm = propertiesContainer
             ? qobject_cast<QFormLayout *>(propertiesContainer->layout()) : nullptr;
         for (QLabel *label : window->findChildren<QLabel *>()) {
-            if (label->text() == QStringLiteral("Hold SHIFT to move sides parallel")) {
+            if (label->text() == QStringLiteral(
+                    "Hold SHIFT to move sides parallel, hold SHIFT or ALT to move corners in only one dimension")) {
                 label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
                 label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
                 if (propertiesForm) {
@@ -619,6 +621,26 @@ void PinFXPreviewOverlay::tick()
                 label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
                 label->setFixedWidth(72);
             }
+        }
+
+        // Put the perspective-guides checkbox in a spanning row so its
+        // caption starts at the same left edge as the other property controls.
+        for (QCheckBox *check : window->findChildren<QCheckBox *>()) {
+            if (check->text() != QStringLiteral("Show perspective guides inside image"))
+                continue;
+            check->setLayoutDirection(Qt::LeftToRight);
+            if (!propertiesForm)
+                continue;
+            const int index = propertiesForm->indexOf(check);
+            if (index < 0)
+                continue;
+            int row = -1;
+            QFormLayout::ItemRole role;
+            propertiesForm->getItemPosition(index, &row, &role);
+            QLayoutItem *oldItem = propertiesForm->takeAt(index);
+            delete oldItem;
+            if (row >= 0)
+                propertiesForm->setWidget(row, QFormLayout::SpanningRole, check);
         }
 
         // Identical spin-box widths make the Zoom and Rotation sliders end
