@@ -558,37 +558,12 @@ void PinFXPreviewOverlay::detachDrawCallback()
     hasOriginalDisplayBackgroundColor = false;
 }
 
-void PinFXPreviewOverlay::tick()
+
+bool PinFXPreviewOverlay::applyFilterWindowLayout(QWidget *window)
 {
-    obs_source_t *target = nullptr;
-    bool enabled = false;
-    {
-        std::lock_guard<std::mutex> lock(stateMutex);
-        enabled = editMode;
-        if (targetSource)
-            target = obs_weak_source_get_source(targetSource);
-    }
+    if (!window)
+        return false;
 
-    if (!enabled || !target) {
-        detachDrawCallback();
-        if (target)
-            obs_source_release(target);
-        return;
-    }
-
-    const QString name = QString::fromUtf8(obs_source_get_name(target));
-
-    QWidget *window = nullptr;
-    for (QWidget *w : QApplication::topLevelWidgets()) {
-        if (w->isVisible() &&
-            QString::fromLatin1(w->metaObject()->className()) == "OBSBasicFilters" &&
-            w->windowTitle().contains(name, Qt::CaseSensitive)) {
-            window = w;
-            break;
-        }
-    }
-    filtersWindow = window;
-    if (window) {
         // OBS places OBS_TEXT_INFO in the right-hand field column by default.
         // Make the Shift hint span the full properties row so its left edge
         // aligns with the other controls.
@@ -739,6 +714,54 @@ void PinFXPreviewOverlay::tick()
             grid->addWidget(flipV, 1, 1);
             group->setProperty("pinfxGridLayoutInstalled", true);
         }
+    
+    return true;
+}
+
+void PinFXPreviewOverlay::tick()
+{
+    obs_source_t *target = nullptr;
+    bool enabled = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        enabled = editMode;
+        if (targetSource)
+            target = obs_weak_source_get_source(targetSource);
+    }
+
+    if (!enabled || !target) {
+        detachDrawCallback();
+        if (target)
+            obs_source_release(target);
+        return;
+    }
+
+    const QString name = QString::fromUtf8(obs_source_get_name(target));
+
+    QWidget *window = nullptr;
+    for (QWidget *w : QApplication::topLevelWidgets()) {
+        if (w->isVisible() &&
+            QString::fromLatin1(w->metaObject()->className()) == "OBSBasicFilters" &&
+            w->windowTitle().contains(name, Qt::CaseSensitive)) {
+            window = w;
+            break;
+        }
+    }
+    filtersWindow = window;
+    if (window && !window->property("pinfxLayoutSetupDone").toBool() &&
+        !window->property("pinfxLayoutSetupPending").toBool()) {
+        window->setProperty("pinfxLayoutSetupPending", true);
+        QPointer<QWidget> windowGuard(window);
+        QTimer::singleShot(50, this, [this, windowGuard] {
+            if (!windowGuard)
+                return;
+            windowGuard->setProperty("pinfxLayoutSetupPending", false);
+            if (!windowGuard->isVisible() ||
+                windowGuard->property("pinfxLayoutSetupDone").toBool())
+                return;
+            if (applyFilterWindowLayout(windowGuard))
+                windowGuard->setProperty("pinfxLayoutSetupDone", true);
+        });
     }
     if (!window) {
         detachDrawCallback();
