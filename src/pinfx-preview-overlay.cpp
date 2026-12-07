@@ -1381,6 +1381,14 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     corners[i] = {p.x, p.y};
                 }
                 writeCorners(filter, corners);
+
+                // Keep the physical mouse cursor attached to the moved handle.
+                // Convert the constrained preview-pixel position back to the
+                // widget's logical coordinates before mapping it to screen space.
+                const QPoint localCursor(
+                    qRound((r.x + limited[draggingCorner].x * r.w) / dpr),
+                    qRound((r.y + limited[draggingCorner].y * r.h) / dpr));
+                QCursor::setPos(displayWidget->mapToGlobal(localCursor));
                 displayWidget->update();
             }
         }
