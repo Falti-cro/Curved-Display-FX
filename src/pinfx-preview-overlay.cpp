@@ -116,13 +116,18 @@ Corners constrainCornerMove(const Corners &from, const Corners &candidate,
                             int movedCorner, double marginX, double marginY,
                             bool allowOutside)
 {
-    // Only the actively dragged handle is constrained. If it starts outside
-    // the soft margin, inward movement remains possible.
+    // Every visible corner must stay inside the source bounds, regardless
+    // of which handle is dragged or whether Shift is held. If a corner is
+    // already outside due to an older state, only movement back inward is
+    // accepted until it re-enters the canvas.
     auto acceptable = [&](const Corners &q) {
-        return isValidQuad(q) &&
-               (allowOutside ||
-                pointWithinOrMovingInward(from[movedCorner], q[movedCorner],
-                                          marginX, marginY));
+        if (!isValidQuad(q))
+            return false;
+        for (int i = 0; i < 4; ++i) {
+            if (!pointWithinOrMovingInward(from[i], q[i], marginX, marginY))
+                return false;
+        }
+        return true;
     };
     if (acceptable(candidate))
         return candidate;
@@ -151,23 +156,17 @@ Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
                           bool allowOutside)
 {
     const int next=(edge+1)%4;
-    // Edge handles must always be able to move inward, even when both
-    // endpoints already sit on the canvas boundary. Constrain only the
-    // edge's normal canvas axis: top/bottom use Y, left/right use X.
-    // Checking the tangential axis can incorrectly reject an inward move
-    // when perspective makes an endpoint drift sideways along the edge.
-    const bool horizontalEdge = (edge == 0 || edge == 2);
-    auto endpointWithin = [&](int index, const Corners &q) {
-        if (horizontalEdge)
-            return coordinateWithinOrMovingInward(from[index].y, q[index].y,
-                                                   marginY, 1.0 - marginY);
-        return coordinateWithinOrMovingInward(from[index].x, q[index].x,
-                                               marginX, 1.0 - marginX);
-    };
+    // Both endpoints of the moved edge and the two untouched corners are
+    // checked in both axes. Shift changes the movement direction only; it
+    // never disables the source-canvas boundary.
     auto acceptable = [&](const Corners &q) {
-        return isValidQuad(q) &&
-               (allowOutside ||
-                (endpointWithin(edge, q) && endpointWithin(next, q)));
+        if (!isValidQuad(q))
+            return false;
+        for (int i = 0; i < 4; ++i) {
+            if (!pointWithinOrMovingInward(from[i], q[i], marginX, marginY))
+                return false;
+        }
+        return true;
     };
     if (acceptable(candidate))
         return candidate;
@@ -1240,14 +1239,11 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 displayWidget->update();
         } else if (r.w > 0.0 && r.h > 0.0 && draggingCorner >= 0) {
             Corners corners = readCorners(filter);
-            const bool allowOutside =
-                shiftHeld;
+            // Shift changes the interaction mode, never the canvas bounds.
             const double rawTargetX = (mouse->position().x()*dpr-r.x)/r.w;
             const double rawTargetY = (mouse->position().y()*dpr-r.y)/r.h;
-            const double targetX = allowOutside
-                ? rawTargetX : std::clamp(rawTargetX,0.0,1.0);
-            const double targetY = allowOutside
-                ? rawTargetY : std::clamp(rawTargetY,0.0,1.0);
+            const double targetX = std::clamp(rawTargetX,0.0,1.0);
+            const double targetY = std::clamp(rawTargetY,0.0,1.0);
             const double inset=(1.0-zoom)*0.5;
             const Point inner[4]={
                 {inset,inset},{1.0-inset,inset},
@@ -1270,8 +1266,8 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 constexpr double marginX = 0.0;
                 constexpr double marginY = 0.0;
                 candidate[draggingCorner]={
-                    allowOutside ? targetX : std::clamp(targetX,marginX,1.0-marginX),
-                    allowOutside ? targetY : std::clamp(targetY,marginY,1.0-marginY)
+                    std::clamp(targetX,marginX,1.0-marginX),
+                    std::clamp(targetY,marginY,1.0-marginY)
                 };
 
                 // Shift bypasses the canvas bounds, but never permits the
