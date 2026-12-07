@@ -15,6 +15,7 @@
 #include <QPushButton>
 #include <QCheckBox>
 #include <QLabel>
+#include <QFont>
 #include <QGroupBox>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
@@ -597,10 +598,18 @@ void PinFXPreviewOverlay::tick()
         auto *propertiesForm = propertiesContainer
             ? qobject_cast<QFormLayout *>(propertiesContainer->layout()) : nullptr;
         for (QLabel *label : window->findChildren<QLabel *>()) {
-            if (label->text() == QStringLiteral(
-                    "Hold SHIFT to move sides parallel, hold SHIFT or ALT to move corners in only one dimension")) {
+            if (label->text().startsWith(QStringLiteral(
+                    "Hold SHIFT to move sides parallel."))) {
                 label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+                label->setWordWrap(true);
                 label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+                // tick() runs repeatedly; reduce the inherited OBS font only once.
+                if (!label->property("pinfxHintFontAdjusted").toBool()) {
+                    QFont hintFont = label->font();
+                    hintFont.setPointSize(std::max(1, hintFont.pointSize() - 1));
+                    label->setFont(hintFont);
+                    label->setProperty("pinfxHintFontAdjusted", true);
+                }
                 if (propertiesForm) {
                     int row = -1;
                     QFormLayout::ItemRole role;
