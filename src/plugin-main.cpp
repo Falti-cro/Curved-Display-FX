@@ -165,14 +165,16 @@ obs_properties_t *pinfx_filter_properties(void *data){
     obs_properties_add_float_slider(p,"rotation","Rotation",0.0,360.0,0.1);
     // OBS' standard filter-properties API stacks buttons vertically; it has
     // no horizontal button-row control.
-    obs_properties_add_button2(p,"rotate_ccw","↶  -90°",
+    obs_properties_t *transform = obs_properties_create();
+    obs_properties_add_button2(transform,"rotate_ccw","-90°",
                                pinfx_rotate_ccw,data);
-    obs_properties_add_button2(p,"rotate_cw","↷  +90°",
+    obs_properties_add_button2(transform,"rotate_cw","+90°",
                                pinfx_rotate_cw,data);
-    obs_properties_add_button2(p,"mirror_horizontal","↔  Flip H",
+    obs_properties_add_button2(transform,"mirror_horizontal","Flip H",
                                pinfx_toggle_mirror_horizontal,data);
-    obs_properties_add_button2(p,"mirror_vertical","↕  Flip V",
+    obs_properties_add_button2(transform,"mirror_vertical","Flip V",
                                pinfx_toggle_mirror_vertical,data);
+    obs_properties_add_group(p,"transform","Transform",OBS_GROUP_NORMAL,transform);
     return p;
 }
 void pinfx_filter_defaults(obs_data_t*s){
