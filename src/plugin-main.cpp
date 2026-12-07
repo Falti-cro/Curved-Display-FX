@@ -159,8 +159,11 @@ obs_properties_t *pinfx_filter_properties(void *data){
         p,"shift_hint","Hold SHIFT to move sides parallel",OBS_TEXT_INFO);
     obs_property_text_set_info_type(shiftHint,OBS_TEXT_INFO_NORMAL);
     obs_property_text_set_info_word_wrap(shiftHint,false);
-    obs_properties_add_bool(p,"show_guides","Show perspective guides inside image");
-    obs_properties_add_color_alpha(p,"guide_color","Perspective guide color");
+    obs_properties_t *guides = obs_properties_create();
+    obs_properties_add_bool(guides,"show_guides","Show perspective guides inside image");
+    obs_properties_add_color_alpha(guides,"guide_color","Perspective guide color");
+    obs_properties_add_group(p,"guides","Perspective Guides",
+                             OBS_GROUP_NORMAL,guides);
     obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
     obs_properties_add_float_slider(p,"rotation","Rotation",0.0,360.0,0.1);
     // OBS' standard filter-properties API stacks buttons vertically; it has
@@ -174,7 +177,7 @@ obs_properties_t *pinfx_filter_properties(void *data){
                                pinfx_toggle_mirror_horizontal,data);
     obs_properties_add_button2(transform,"mirror_vertical","Flip V",
                                pinfx_toggle_mirror_vertical,data);
-    obs_properties_add_group(p,"transform","Transform",OBS_GROUP_NORMAL,transform);
+    obs_properties_add_group(p,"transform","Standard Transformations",OBS_GROUP_NORMAL,transform);
     return p;
 }
 void pinfx_filter_defaults(obs_data_t*s){
