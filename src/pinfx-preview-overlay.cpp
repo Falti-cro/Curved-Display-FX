@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QCursor>
 #include <QMouseEvent>
+#include <QKeyEvent>
 #include <QPushButton>
 #include <QCheckBox>
 #include <QLabel>
@@ -639,8 +640,12 @@ void PinFXPreviewOverlay::tick()
             propertiesForm->getItemPosition(index, &row, &role);
             QLayoutItem *oldItem = propertiesForm->takeAt(index);
             delete oldItem;
-            if (row >= 0)
+            if (row >= 0) {
                 propertiesForm->setWidget(row, QFormLayout::SpanningRole, check);
+                check->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+                propertiesForm->setAlignment(
+                    check, Qt::AlignLeft | Qt::AlignVCenter);
+            }
         }
 
         // Identical spin-box widths make the Zoom and Rotation sliders end
@@ -1082,6 +1087,8 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             draggingCorner = hit;
             draggingEdge = -1;
             draggingWhole = false;
+            displayWidget->setFocusPolicy(Qt::StrongFocus);
+            displayWidget->setFocus(Qt::MouseFocusReason);
             displayWidget->grabMouse();
             obs_source_release(source);
             obs_source_release(filter);
