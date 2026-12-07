@@ -11,7 +11,6 @@
 #include <QApplication>
 #include <QCursor>
 #include <QMouseEvent>
-#include <QKeyEvent>
 #include <QPushButton>
 #include <QPlatformSurfaceEvent>
 #include <QWindow>
@@ -400,16 +399,34 @@ PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
 {
     scanTimer.setInterval(kPollIntervalMs);
     connect(&scanTimer, &QTimer::timeout, this, [this] { tick(); });
+
+    // Poll Shift while an edge is dragged. This avoids depending on Qt key
+    // events that OBS or another focused widget may consume.
+    shiftCursorTimer.setInterval(16);
+    connect(&shiftCursorTimer, &QTimer::timeout, this, [this] {
+        if (draggingEdge < 0 || !displayWidget) {
+            shiftCursorTimer.stop();
+            return;
+        }
+        const bool shiftDown =
+            (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
+        if (shiftDown != shiftCursorShiftDown) {
+            shiftCursorShiftDown = shiftDown;
+            displayWidget->setCursor(
+                shiftDown ? edgeShiftCursor : edgeNormalCursor);
+        }
+    });
 }
 
 PinFXPreviewOverlay::~PinFXPreviewOverlay()
 {
     scanTimer.stop();
+    shiftCursorTimer.stop();
     obs_frontend_remove_event_callback(frontendEvent, this);
     detachDrawCallback();
 
 
-    qApp->removeEventFilter(this);
+    
     if (displayWidget)
         displayWidget->removeEventFilter(this);
     if (displayWindow)
@@ -445,7 +462,7 @@ void PinFXPreviewOverlay::frontendEvent(enum obs_frontend_event event, void *dat
 void PinFXPreviewOverlay::resetForSceneCollection()
 {
     detachDrawCallback();
-    qApp->removeEventFilter(this);
+    
     if (displayWidget) displayWidget->removeEventFilter(this);
     if (displayWindow) displayWindow->removeEventFilter(this);
     displayWidget = nullptr;
@@ -817,20 +834,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 
 bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 {
-    // Observe Shift globally only while an edge is being dragged, so the
-    // cursor changes on key press/release without waiting for mouse movement.
-    if (draggingEdge >= 0 &&
-        (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease)) {
-        auto *key = static_cast<QKeyEvent *>(event);
-        if (key->key() == Qt::Key_Shift && !key->isAutoRepeat()) {
-            const Qt::CursorShape shape = displayWidget->cursor().shape();
-            if (shape == Qt::SizeHorCursor)
-                displayWidget->setCursor(Qt::SizeVerCursor);
-            else if (shape == Qt::SizeVerCursor)
-                displayWidget->setCursor(Qt::SizeHorCursor);
-        }
-    }
-
     if (watched == displayWindow && event->type() == QEvent::PlatformSurface) {
         auto *surfaceEvent = static_cast<QPlatformSurfaceEvent *>(event);
         if (surfaceEvent->surfaceEventType() ==
@@ -967,11 +970,15 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
                 const double axisX=alongEdge ? tx : -ty;
                 const double axisY=alongEdge ? ty : tx;
+                edgeNormalCursor = std::abs(-ty)>=std::abs(tx)
+                    ? Qt::SizeHorCursor : Qt::SizeVerCursor;
+                edgeShiftCursor = std::abs(tx)>=std::abs(ty)
+                    ? Qt::SizeHorCursor : Qt::SizeVerCursor;
+                shiftCursorShiftDown = alongEdge;
                 displayWidget->setCursor(
-                    std::abs(axisX)>=std::abs(axisY)
-                        ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+                    shiftCursorShiftDown ? edgeShiftCursor : edgeNormalCursor);
             }
-            qApp->installEventFilter(this);
+            shiftCursorTimer.start();
             displayWidget->grabMouse();
             obs_source_release(source);
             obs_source_release(filter);
@@ -1261,9 +1268,13 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 
                     // Keep the cursor aligned with the active movement axis:
                     // normal drag = perpendicular cursor, Shift drag = parallel cursor.
+                    edgeNormalCursor = std::abs(-ty) >= std::abs(tx)
+                        ? Qt::SizeHorCursor : Qt::SizeVerCursor;
+                    edgeShiftCursor = std::abs(tx) >= std::abs(ty)
+                        ? Qt::SizeHorCursor : Qt::SizeVerCursor;
+                    shiftCursorShiftDown = shiftHeld;
                     displayWidget->setCursor(
-                        std::abs(axisX) >= std::abs(axisY)
-                            ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+                        shiftHeld ? edgeShiftCursor : edgeNormalCursor);
 
                     const double distance=(rawDx*r.w)*axisX+
                                           (rawDy*r.h)*axisY;
@@ -1392,7 +1403,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton) {
-            qApp->removeEventFilter(this);
+            
             draggingCorner = -1;
             draggingEdge = -1;
             draggingWhole = false;
