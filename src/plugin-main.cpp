@@ -538,6 +538,10 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
             gs_matrix_push();
             gs_set_viewport(0, 0, (int)baseWidth, (int)baseHeight);
             gs_ortho(0.0f, (float)baseWidth, 0.0f, (float)baseHeight, -100.0f, 100.0f);
+            // The capture pass still has the source zoom/capture matrix active.
+            // Draw the guide geometry in the capture texture's pixel space;
+            // the source itself has already been rendered with c->zoom.
+            gs_matrix_identity();
             pinfx_draw_guides(c, baseWidth, baseHeight);
             gs_matrix_pop();
             gs_projection_pop();
