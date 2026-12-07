@@ -30,8 +30,6 @@ private:
     void resetForSceneCollection();
     static void frontendEvent(enum obs_frontend_event event, void *data);
     static void drawPreview(void *data, uint32_t cx, uint32_t cy);
-    static void drawMainPreview(void *data, uint32_t cx, uint32_t cy);
-    void drawPerspectiveGuides(uint32_t cx, uint32_t cy);
     void drawHandles(uint32_t cx, uint32_t cy);
 
     QTimer scanTimer;
@@ -43,7 +41,6 @@ private:
     obs_weak_source_t *targetSource = nullptr;
     obs_weak_source_t *filterSource = nullptr;
     obs_display_t *displayHandle = nullptr;
-    obs_display_t *mainPreviewHandle = nullptr;
     uint32_t originalDisplayBackgroundColor = 0;
     bool hasOriginalDisplayBackgroundColor = false;
     bool editMode = false;
