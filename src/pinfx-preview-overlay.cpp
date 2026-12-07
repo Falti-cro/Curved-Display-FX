@@ -317,11 +317,31 @@ void rectOutline(double x, double y, double width, double height, double thickne
 {
     if (width <= 0.0 || height <= 0.0 || thickness <= 0.0)
         return;
-    const double t = std::min(thickness, std::min(width, height) * 0.5);
-    filledRect(x, y, width, t);
-    filledRect(x, y + height - t, width, t);
-    filledRect(x, y + t, t, height - 2.0 * t);
-    filledRect(x + width - t, y + t, t, height - 2.0 * t);
+
+    // The OBS display callback is rasterized in physical display pixels.
+    // Snap the outline bounds and thickness to whole pixels so each side
+    // receives the same exact number of covered pixels (no fractional edge
+    // coverage causing thinner vertical sides).
+    const double left = std::floor(x + 0.5);
+    const double top = std::floor(y + 0.5);
+    const double right = std::floor(x + width + 0.5);
+    const double bottom = std::floor(y + height + 0.5);
+    const double t = std::max(1.0, std::floor(thickness + 0.5));
+    const double w = right - left;
+    const double h = bottom - top;
+    if (w <= 0.0 || h <= 0.0)
+        return;
+
+    const double sideT = std::min(t, w * 0.5);
+    const double sideH = std::max(0.0, h - 2.0 * t);
+
+    // Four non-overlapping, pixel-aligned strips. In particular, do not
+    // derive vertical thickness from a line primitive or fractional vertices.
+    filledRect(left, top, w, std::min(t, h));
+    filledRect(left, std::max(top, bottom - t), w, std::min(t, h));
+    filledRect(left, top + std::min(t, h), std::min(t, w), sideH);
+    filledRect(std::max(left, right - t), top + std::min(t, h),
+               std::min(t, w), sideH);
 }
 
 
