@@ -28,6 +28,7 @@ namespace {
 constexpr int kPollIntervalMs = 150;
 constexpr const char *kFilterId = "3d_pinfx_filter";
 constexpr const char *kFilterName = "3D PinFX";
+constexpr double kPreviewFrameThickness = 2.0;
 
 struct Corner { double x, y; };
 using Corners = std::array<Corner, 4>;
@@ -150,19 +151,18 @@ Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
                           bool allowOutside)
 {
     const int next=(edge+1)%4;
-    // Only the two endpoints of the dragged edge are constrained. An
-    // endpoint already beyond the soft margin may always move back inward.
-    // Edge handles move along the edge's normal. For top/bottom edges
-    // the constrained canvas axis is Y; for left/right edges it is X.
-    // Checking the tangential coordinate as well can reject a valid inward
-    // move on a slanted perspective edge (one endpoint drifts tangentially).
+    // Edge handles must always be able to move inward, even when both
+    // endpoints already sit on the canvas boundary. Constrain only the
+    // edge's normal canvas axis: top/bottom use Y, left/right use X.
+    // Checking the tangential axis can incorrectly reject an inward move
+    // when perspective makes an endpoint drift sideways along the edge.
+    const bool horizontalEdge = (edge == 0 || edge == 2);
     auto endpointWithin = [&](int index, const Corners &q) {
-        // Test both canvas axes, not only the edge's nominal normal axis.
-        // Shift moves parallel to a slanted edge and therefore changes both
-        // coordinates. Each coordinate may move inward from an existing
-        // limit, but may not move farther out through the opposite limit.
-        return pointWithinOrMovingInward(from[index], q[index],
-                                         marginX, marginY);
+        if (horizontalEdge)
+            return coordinateWithinOrMovingInward(from[index].y, q[index].y,
+                                                   marginY, 1.0 - marginY);
+        return coordinateWithinOrMovingInward(from[index].x, q[index].x,
+                                               marginX, 1.0 - marginX);
     };
     auto acceptable = [&](const Corners &q) {
         return isValidQuad(q) &&
@@ -245,6 +245,15 @@ Rect fittedImageRect(uint32_t sourceW, uint32_t sourceH,
     const double w = sw * scale;
     const double h = sh * scale;
     return {(displayW - w) * 0.5, (displayH - h) * 0.5, w, h};
+}
+
+Rect insetImageRect(const Rect &canvas, double inset)
+{
+    const double dx = std::min(inset, canvas.w * 0.5);
+    const double dy = std::min(inset, canvas.h * 0.5);
+    return {canvas.x + dx, canvas.y + dy,
+            std::max(0.0, canvas.w - 2.0 * dx),
+            std::max(0.0, canvas.h - 2.0 * dy)};
 }
 
 struct Vec2 { double x, y; };
@@ -689,7 +698,8 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     obs_data_t *settings = obs_source_get_settings(filter);
     const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
     obs_data_release(settings);
-    const Rect r = fittedImageRect(sourceW, sourceH, cx, cy);
+    const Rect canvas = fittedImageRect(sourceW, sourceH, cx, cy);
+    const Rect r = insetImageRect(canvas, kPreviewFrameThickness);
     double homography[8];
     if (!solveHomography(corners, homography)) {
         obs_source_release(source);
@@ -732,7 +742,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         const float bgR = (bg & 0xFF) / 255.0f;
         const float bgG = ((bg >> 8) & 0xFF) / 255.0f;
         const float bgB = ((bg >> 16) & 0xFF) / 255.0f;
-        const Rect canvas = r;
         vec4_set(&color, bgR, bgG, bgB, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
             // Letterbox/pillarbox areas outside the movable canvas.
@@ -744,14 +753,12 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
                        std::max(0.0, cx - (canvas.x + canvas.w)), canvas.h);
         });
 
-        // Draw the 3 px red frame entirely inside the fitted canvas.
-        // The image geometry, canvas aspect ratio and drag coordinates are
-        // unchanged; only the outline's rasterization is inset to avoid clipping.
-        const double frameThickness = 3.0;
+        // Draw a 2 px red frame around the content area. The image is
+        // inset by the same amount, so no source pixels are painted over.
         vec4_set(&color, 0.92f, 0.10f, 0.10f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
             rectOutline(canvas.x, canvas.y, canvas.w, canvas.h,
-                        frameThickness);
+                        kPreviewFrameThickness);
         });
 
         // Handles are deliberately drawn after the connecting lines.
@@ -841,8 +848,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         const double py = mouse->position().y() * dpr;
         const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
         const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
-        const Rect r = fittedImageRect(obs_source_get_base_width(source),
-                                       obs_source_get_base_height(source), dw, dh);
+        const Rect canvas = fittedImageRect(obs_source_get_base_width(source),
+                                            obs_source_get_base_height(source), dw, dh);
+        const Rect r = insetImageRect(canvas, kPreviewFrameThickness);
         const Corners corners = readCorners(filter);
         obs_data_t *settings = obs_source_get_settings(filter);
         const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
@@ -961,8 +969,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         const double py = mouse->position().y() * dpr;
         const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
         const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
-        const Rect r = fittedImageRect(obs_source_get_base_width(source),
-                                       obs_source_get_base_height(source), dw, dh);
+        const Rect canvas = fittedImageRect(obs_source_get_base_width(source),
+                                            obs_source_get_base_height(source), dw, dh);
+        const Rect r = insetImageRect(canvas, kPreviewFrameThickness);
         const Corners corners = readCorners(filter);
         obs_data_t *settings = obs_source_get_settings(filter);
         const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
@@ -1046,8 +1055,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         const double dpr = displayWidget->devicePixelRatioF();
         const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
         const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
-        const Rect r = fittedImageRect(obs_source_get_base_width(source),
-                                       obs_source_get_base_height(source), dw, dh);
+        const Rect canvas = fittedImageRect(obs_source_get_base_width(source),
+                                            obs_source_get_base_height(source), dw, dh);
+        const Rect r = insetImageRect(canvas, kPreviewFrameThickness);
         obs_data_t *settings = obs_source_get_settings(filter);
         const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
         obs_data_release(settings);
