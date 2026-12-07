@@ -693,8 +693,12 @@ void PinFXPreviewOverlay::tick()
             const int marginsTop = form->contentsMargins().top();
             const int marginsRight = form->contentsMargins().right();
             const int marginsBottom = form->contentsMargins().bottom();
-            while (QLayoutItem *item = form->takeAt(0))
+            while (form->count() > 0) {
+                QLayoutItem *item = form->takeAt(form->count() - 1);
+                if (!item)
+                    break;
                 delete item;
+            }
             delete form;
 
             auto *grid = new QGridLayout(group);
