@@ -136,10 +136,10 @@ Corners constrainCornerMove(const Corners &from, const Corners &candidate,
     for (int iteration=0; iteration<28; ++iteration) {
         const double t=(low+high)*0.5;
         Corners test=from;
-        test[movedCorner].x=from[movedCorner].x+
-            (candidate[movedCorner].x-from[movedCorner].x)*t;
-        test[movedCorner].y=from[movedCorner].y+
-            (candidate[movedCorner].y-from[movedCorner].y)*t;
+        for (int i = 0; i < 4; ++i) {
+            test[i].x=from[i].x+(candidate[i].x-from[i].x)*t;
+            test[i].y=from[i].y+(candidate[i].y-from[i].y)*t;
+        }
         if (acceptable(test)) {
             low=t;
             best=test;
@@ -173,11 +173,9 @@ Corners constrainEdgeMove(const Corners &from, const Corners &candidate,
     for (int iteration=0; iteration<28; ++iteration) {
         const double t=(low+high)*0.5;
         Corners test=from;
-        for (const int index : {edge,next}) {
-            test[index].x=from[index].x+
-                (candidate[index].x-from[index].x)*t;
-            test[index].y=from[index].y+
-                (candidate[index].y-from[index].y)*t;
+        for (int i = 0; i < 4; ++i) {
+            test[i].x=from[i].x+(candidate[i].x-from[i].x)*t;
+            test[i].y=from[i].y+(candidate[i].y-from[i].y)*t;
         }
         if (acceptable(test)) {
             low=t;
