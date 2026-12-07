@@ -808,8 +808,7 @@ void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t, uint32_t)
         const double feather = 0.75 * ovi.base_width / std::max(1, previewW);
         constexpr int aaBands = 64;
 
-        auto drawStroke = [&](double inner, double outer, float alpha,
-                              bool bothSides) {
+        auto drawStroke = [&](double inner, double outer, float alpha) {
             struct vec4 color;
             vec4_set(&color, 0.10f, 0.82f, 1.0f, alpha);
             drawSolid(solid, colorParam, color, [&] {
@@ -826,11 +825,7 @@ void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t, uint32_t)
                         continue;
                     const double nx = -dy / len;
                     const double ny = dx / len;
-                    for (const double side : (bothSides
-                            ? std::array<double,2>{{-1.0,1.0}}
-                            : std::array<double,2>{{1.0,1.0}})) {
-                        if (!bothSides && side < 0.0)
-                            continue;
+                    for (const double side : std::array<double,2>{{-1.0,1.0}}) {
                         const Vec2 a{clippedA.x + nx * inner * side,
                                      clippedA.y + ny * inner * side};
                         const Vec2 b{clippedB.x + nx * inner * side,
@@ -847,12 +842,12 @@ void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t, uint32_t)
         };
 
         // Solid center stroke, followed by 64 alpha-coverage bands per side.
-        drawStroke(0.0, halfWidth, 1.0f, true);
+        drawStroke(0.0, halfWidth, 1.0f);
         for (int band = 0; band < aaBands; ++band) {
             const double inner = halfWidth + feather * (double)band / aaBands;
             const double outer = halfWidth + feather * (double)(band + 1) / aaBands;
             const float alpha = 1.0f - ((float)band + 0.5f) / aaBands;
-            drawStroke(inner, outer, alpha, true);
+            drawStroke(inner, outer, alpha);
         }
     }
 
