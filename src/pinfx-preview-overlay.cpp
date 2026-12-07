@@ -303,6 +303,27 @@ void square(const Vec2 &center, double halfSize)
     triangle(tl,br,bl);
 }
 
+void filledRect(double x, double y, double width, double height)
+{
+    const Vec2 tl{x, y};
+    const Vec2 tr{x + width, y};
+    const Vec2 br{x + width, y + height};
+    const Vec2 bl{x, y + height};
+    triangle(tl, tr, br);
+    triangle(tl, br, bl);
+}
+
+void rectOutline(double x, double y, double width, double height, double thickness)
+{
+    if (width <= 0.0 || height <= 0.0 || thickness <= 0.0)
+        return;
+    const double t = std::min(thickness, std::min(width, height) * 0.5);
+    filledRect(x, y, width, t);
+    filledRect(x, y + height - t, width, t);
+    filledRect(x, y + t, t, height - 2.0 * t);
+    filledRect(x + width - t, y + t, t, height - 2.0 * t);
+}
+
 
 
 template<typename Draw>
@@ -423,8 +444,17 @@ void PinFXPreviewOverlay::detachDrawCallback()
         oldDisplay = displayHandle;
         displayHandle = nullptr;
     }
-    if (oldDisplay)
+    if (oldDisplay) {
+        // Restore the OBS preview widget's original theme background while
+        // the same native display is still alive.
+        if (hasOriginalDisplayBackgroundColor && displayWidget) {
+            auto *widget = static_cast<OBSQTDisplay *>(displayWidget.data());
+            if (widget->GetDisplay() == oldDisplay)
+                obs_display_set_background_color(oldDisplay, originalDisplayBackgroundColor);
+        }
         obs_display_remove_draw_callback(oldDisplay, drawPreview, this);
+    }
+    hasOriginalDisplayBackgroundColor = false;
 }
 
 void PinFXPreviewOverlay::tick()
@@ -548,9 +578,15 @@ void PinFXPreviewOverlay::tick()
             }
         }
         if (attach) {
+            // Make the unused preview canvas area clearly distinguishable
+            // from OBS' normal grey editor background.
+            originalDisplayBackgroundColor = display->backgroundColor;
+            hasOriginalDisplayBackgroundColor = true;
+            obs_display_set_background_color(newHandle, 0xFF000000);
+
             obs_display_add_draw_callback(newHandle, drawPreview, this);
             blog(LOG_INFO,
-                 "[3D PinFX][EDITOR] attached native OBS draw callback display=%p source='%s' filter='%s'",
+                 "[3D PinFX][EDITOR] attached native OBS draw callback display=%p source='%s' filter='%s' background=black",
                  newHandle, obs_source_get_name(target), obs_source_get_name(foundFilter));
         }
     }
@@ -667,6 +703,15 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     if (solid && colorParam) {
         struct vec4 color;
 
+        // Red frame marks the complete usable preview canvas, independent
+        // of the current source position, zoom, or perspective transform.
+        const double frameThickness = 3.0;
+        vec4_set(&color, 0.92f, 0.10f, 0.10f, 1.0f);
+        drawSolid(solid, colorParam, color, [&] {
+            rectOutline(frameThickness * 0.5, frameThickness * 0.5,
+                        cx - frameThickness, cy - frameThickness,
+                        frameThickness);
+        });
 
         // Handles are deliberately drawn after the connecting lines.
         vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
