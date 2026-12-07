@@ -753,11 +753,12 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
                        std::max(0.0, cx - (canvas.x + canvas.w)), canvas.h);
         });
 
-        // Draw a 2 px red frame around the content area. The image is
-        // inset by the same amount, so no source pixels are painted over.
+        // Draw the 2 px red frame 1 px outside the fitted canvas on all
+        // four sides. Keep the image inset and all drag/edge logic unchanged.
         vec4_set(&color, 0.92f, 0.10f, 0.10f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
-            rectOutline(canvas.x, canvas.y, canvas.w, canvas.h,
+            rectOutline(canvas.x - 1.0, canvas.y - 1.0,
+                        canvas.w + 2.0, canvas.h + 2.0,
                         kPreviewFrameThickness);
         });
 
