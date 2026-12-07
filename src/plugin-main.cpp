@@ -10,7 +10,6 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
-#include <cinttypes>
 #include "pinfx-preview-overlay.hpp"
 
 OBS_DECLARE_MODULE()
@@ -35,8 +34,6 @@ struct PinFXFilter {
     bool mirrorHorizontal=false;
     bool processedFrame=false;
     enum gs_color_space space=GS_CS_SRGB;
-    std::atomic_uint64_t renderFrames{0};
-    std::atomic_uint64_t renderFailures{0};
 };
 PinFXPreviewOverlay *previewOverlay=nullptr;
 std::atomic_uint64_t overlayGeneration{0};
@@ -91,16 +88,11 @@ void *pinfx_filter_create(obs_data_t *s,obs_source_t *source){
     load_transform(c,s);
     // Resolve the filter parent after OBS has completed filter insertion.
     queue_overlay_filter(source);
-    blog(LOG_INFO,"[3D PinFX][LIFECYCLE] create filter='%s' id='%s' edit=%d zoom=%.3f",
-         obs_source_get_name(source),obs_source_get_id(source),(int)c->editMode.load(),c->zoom);
     return c;
 }
 void pinfx_filter_destroy(void *data){
     auto*c=static_cast<PinFXFilter*>(data);
     if(c->render || c->antialiasRender){obs_enter_graphics();if(c->render)gs_texrender_destroy(c->render);if(c->antialiasRender)gs_texrender_destroy(c->antialiasRender);obs_leave_graphics();}
-    blog(LOG_INFO,"[3D PinFX][LIFECYCLE] destroy filter='%s' frames=%" PRIu64 " failures=%" PRIu64,
-         c->filterSource?obs_source_get_name(c->filterSource):"(null)",
-         c->renderFrames.load(),c->renderFailures.load());
     delete c;
 }
 void pinfx_filter_remove(void*,obs_source_t *parent){if(parent)queue_overlay_target(parent,true);}
@@ -198,9 +190,6 @@ void pinfx_filter_update(void*data,obs_data_t*s){
     load_transform(c,s);
     // Handles are always enabled; refresh the target whenever OBS updates the filter.
     queue_overlay_filter(c->filterSource);
-    blog(LOG_INFO,"[3D PinFX][SETTINGS] handles=always zoom=%.3f TL=(%.4f,%.4f) TR=(%.4f,%.4f) BR=(%.4f,%.4f) BL=(%.4f,%.4f)",
-         c->zoom,c->corners[0],c->corners[1],c->corners[2],c->corners[3],
-         c->corners[4],c->corners[5],c->corners[6],c->corners[7]);
 }
 
 struct Point { double x,y; };
