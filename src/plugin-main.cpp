@@ -386,7 +386,9 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
         mapPoint(h, rotated[3].x, rotated[3].y)
     };
 
-    const double thickness = std::max(2.0, std::min(width, height) / 700.0);
+    // Guides are rendered into a 4x supersampled target. Add 8 target
+    // pixels to make the final downsampled lines exactly 2 screen pixels thicker.
+    const double thickness = std::max(2.0, std::min(width, height) / 700.0) + 8.0;
     gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
     if (!solid)
         return;
