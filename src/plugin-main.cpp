@@ -154,9 +154,12 @@ bool pinfx_rotate_cw(obs_properties_t *, obs_property_t *, void *data)
 }
 obs_properties_t *pinfx_filter_properties(void *data){
     obs_properties_t*p=obs_properties_create();
-    obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
-    obs_properties_add_color_alpha(p,"guide_color","Perspective guide color");
+    // OBS renders this as a native, single-line information label below its preview.
+    obs_properties_add_text(p,"shift_hint","Hold SHIFT to move sides parallel",
+                            OBS_TEXT_INFO_NORMAL);
     obs_properties_add_bool(p,"show_guides","Show perspective guides inside image");
+    obs_properties_add_color_alpha(p,"guide_color","Perspective guide color");
+    obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
     obs_properties_add_float_slider(p,"rotation","Rotation",0.0,360.0,0.1);
     // OBS' standard filter-properties API stacks buttons vertically; it has
     // no horizontal button-row control.
