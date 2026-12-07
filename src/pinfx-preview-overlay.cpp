@@ -1249,8 +1249,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             return true;
         }
 
-        const bool shiftHeld =
-            (QApplication::queryKeyboardModifiers() & Qt::ShiftModifier) != 0;
+        const Qt::KeyboardModifiers activeModifiers =
+            QApplication::queryKeyboardModifiers();
+        const bool shiftHeld = (activeModifiers & Qt::ShiftModifier) != 0;
+        const bool altHeld = (activeModifiers & Qt::AltModifier) != 0;
         const Qt::KeyboardModifiers eventModifiers = mouse->modifiers();
         const double dpr = displayWidget->devicePixelRatioF();
         const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
@@ -1482,9 +1484,18 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 // between the transformed image and the OBS source bounds.
                 constexpr double marginX = 0.0;
                 constexpr double marginY = 0.0;
+                // On circular corner handles, Shift locks vertical
+                // movement (horizontal only); Alt locks horizontal movement
+                // (vertical only). If both are held, the corner stays fixed.
+                double cornerTargetX = targetX;
+                double cornerTargetY = targetY;
+                if (shiftHeld)
+                    cornerTargetY = visible[draggingCorner].y;
+                if (altHeld)
+                    cornerTargetX = visible[draggingCorner].x;
                 candidate[draggingCorner]={
-                    std::clamp(targetX,marginX,1.0-marginX),
-                    std::clamp(targetY,marginY,1.0-marginY)
+                    std::clamp(cornerTargetX,marginX,1.0-marginX),
+                    std::clamp(cornerTargetY,marginY,1.0-marginY)
                 };
 
                 // The shared constraint keeps all four visible corners inside
