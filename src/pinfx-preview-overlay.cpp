@@ -4,7 +4,6 @@
 #include <obs.h>
 #include <obs-frontend-api.h>
 #include <qt-display.hpp>
-#include <window-basic-main.hpp>
 #include <graphics/matrix4.h>
 #include <graphics/vec3.h>
 #include <obs-source.h>
@@ -710,7 +709,7 @@ void PinFXPreviewOverlay::drawMainPreview(void *data, uint32_t cx, uint32_t cy)
     static_cast<PinFXPreviewOverlay *>(data)->drawPerspectiveGuides(cx, cy);
 }
 
-void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t, uint32_t)
+void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t cx, uint32_t cy)
 {
     obs_source_t *filter = nullptr;
     obs_source_t *source = nullptr;
@@ -739,21 +738,18 @@ void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t, uint32_t)
         return;
     }
 
-    auto *main = mainPreviewWidget
-        ? static_cast<OBSBasic *>(mainPreviewWidget->window()) : nullptr;
     obs_source_t *sceneSource = obs_frontend_get_current_scene();
     obs_scene_t *scene = sceneSource ? obs_scene_from_source(sceneSource) : nullptr;
     obs_video_info ovi{};
-    int previewX = 0, previewY = 0, previewW = 0, previewH = 0;
-    if (!main || !scene || !obs_get_video_info(&ovi) ||
-        !ovi.base_width || !ovi.base_height) {
+    if (!mainPreviewWidget || !cx || !cy || !scene ||
+        !obs_get_video_info(&ovi) || !ovi.base_width || !ovi.base_height) {
         if (sceneSource) obs_source_release(sceneSource);
         obs_source_release(source);
         obs_source_release(filter);
         return;
     }
-    main->GetDisplayRect(previewX, previewY, previewW, previewH);
-    if (previewW <= 0 || previewH <= 0) {
+    const Rect previewRect = fittedImageRect(ovi.base_width, ovi.base_height, cx, cy);
+    if (previewRect.w <= 0.0 || previewRect.h <= 0.0) {
         obs_source_release(sceneSource);
         obs_source_release(source);
         obs_source_release(filter);
@@ -795,7 +791,8 @@ void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t, uint32_t)
     gs_viewport_push();
     gs_projection_push();
     gs_matrix_push();
-    gs_set_viewport(previewX, previewY, previewW, previewH);
+    gs_set_viewport((int)std::lround(previewRect.x), (int)std::lround(previewRect.y),
+                    (int)std::lround(previewRect.w), (int)std::lround(previewRect.h));
     gs_ortho(0.0f, (float)ovi.base_width, 0.0f, (float)ovi.base_height, -100.0f, 100.0f);
     gs_blend_state_push();
     gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
@@ -804,8 +801,8 @@ void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t, uint32_t)
     gs_eparam_t *colorParam = solid ? gs_effect_get_param_by_name(solid, "color") : nullptr;
     if (solid && colorParam) {
         Vec2 clippedA, clippedB;
-        const double halfWidth = 0.65 * ovi.base_width / std::max(1, previewW);
-        const double feather = 0.75 * ovi.base_width / std::max(1, previewW);
+        const double halfWidth = 0.65 * ovi.base_width / std::max(1u, cx);
+        const double feather = 0.75 * ovi.base_width / std::max(1u, cx);
         constexpr int aaBands = 64;
 
         auto drawStroke = [&](double inner, double outer, float alpha) {
