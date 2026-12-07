@@ -230,6 +230,151 @@ const char *pinfx_get_tech_name_and_multiplier(enum gs_color_space currentSpace,
 
 
 // Direct port of Exeldro's effect_3d_draw_frame().
+// Perspective guides are drawn after the corner-pin mesh so they can extend
+// beyond the transformed source rectangle.
+struct PinFXPoint { double x, y; };
+bool pinfx_clip_line(PinFXPoint a, PinFXPoint b, double width, double height,
+                     PinFXPoint &outA, PinFXPoint &outB)
+{
+    const double dx=b.x-a.x, dy=b.y-a.y;
+    double t0=0.0, t1=1.0;
+    auto clip=[&](double p,double q) {
+        if (std::abs(p)<1.0e-12) return q>=0.0;
+        const double t=q/p;
+        if (p<0.0) t0=std::max(t0,t); else t1=std::min(t1,t);
+        return t0<=t1;
+    };
+    if (!clip(-dx,a.x) || !clip(dx,width-a.x) ||
+        !clip(-dy,a.y) || !clip(dy,height-a.y)) return false;
+    outA={a.x+t0*dx,a.y+t0*dy};
+    outB={a.x+t1*dx,a.y+t1*dy};
+    return true;
+}
+
+bool pinfx_intersect_canvas_line(double x0, double y0, double x1, double y1,
+                                     double width, double height,
+                                     PinFXPoint &outA, PinFXPoint &outB)
+{
+    const double dx = x1 - x0;
+    const double dy = y1 - y0;
+    if (!std::isfinite(dx) || !std::isfinite(dy) ||
+        std::hypot(dx, dy) < 1.0e-9)
+        return false;
+
+    PinFXPoint hits[4];
+    int count = 0;
+    auto add = [&](double x, double y) {
+        constexpr double eps = 1.0e-6;
+        if (x < -eps || x > width + eps || y < -eps || y > height + eps)
+            return;
+        x = std::clamp(x, 0.0, width);
+        y = std::clamp(y, 0.0, height);
+        for (int i = 0; i < count; ++i) {
+            if (std::hypot(hits[i].x - x, hits[i].y - y) < 1.0e-4)
+                return;
+        }
+        if (count < 4)
+            hits[count++] = {x, y};
+    };
+
+    if (std::abs(dx) > 1.0e-12) {
+        double t = (0.0 - x0) / dx; add(0.0, y0 + t * dy);
+        t = (width - x0) / dx; add(width, y0 + t * dy);
+    }
+    if (std::abs(dy) > 1.0e-12) {
+        double t = (0.0 - y0) / dy; add(x0 + t * dx, 0.0);
+        t = (height - y0) / dy; add(x0 + t * dx, height);
+    }
+    if (count < 2)
+        return false;
+
+    // In rare corner/tangent cases more than two candidates can survive;
+    // choose the pair with the greatest separation across the canvas.
+    double best = -1.0;
+    int ia = 0, ib = 1;
+    for (int i = 0; i < count; ++i) {
+        for (int j = i + 1; j < count; ++j) {
+            const double d = std::hypot(hits[j].x - hits[i].x,
+                                        hits[j].y - hits[i].y);
+            if (d > best) { best = d; ia = i; ib = j; }
+        }
+    }
+    outA = hits[ia];
+    outB = hits[ib];
+    return best > 1.0e-4;
+}
+
+void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t height)
+{
+    double h[8];
+    if (!solveHomography(c->corners, h))
+        return;
+
+    // A projective transform maps each source edge to an exact straight line.
+    // Intersect that line with the output canvas instead of approximating it
+    // with an arbitrary +/-50,000-pixel segment.
+    // The source is zoomed around its center before the homography is
+    // applied (same transform as the image render path). Apply that exact
+    // normalized-coordinate transform to all four source corners as well.
+    const double zoom = std::clamp((double)c->zoom, 0.0, 1.0);
+    const double inset = (1.0 - zoom) * 0.5;
+    const Point q[4] = {
+        mapPoint(h, inset, inset),
+        mapPoint(h, inset + zoom, inset),
+        mapPoint(h, inset + zoom, inset + zoom),
+        mapPoint(h, inset, inset + zoom)
+    };
+
+    const double thickness = std::max(2.0, std::min(width, height) / 700.0);
+    gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+    if (!solid)
+        return;
+    gs_eparam_t *colorParam = gs_effect_get_param_by_name(solid, "color");
+    if (!colorParam)
+        return;
+
+    struct vec4 color;
+    vec4_set(&color, 0.10f, 0.82f, 1.0f, 1.0f);
+    gs_effect_set_vec4(colorParam, &color);
+
+    while (gs_effect_loop(solid, "Solid")) {
+        gs_render_start(true);
+        for (int i = 0; i < 4; ++i) {
+            const Point p0 = q[i];
+            const Point p1 = q[(i + 1) % 4];
+            if (!std::isfinite(p0.x) || !std::isfinite(p0.y) ||
+                !std::isfinite(p1.x) || !std::isfinite(p1.y))
+                continue;
+
+            PinFXPoint a{}, b{};
+            if (!pinfx_intersect_canvas_line(p0.x * width, p0.y * height,
+                                             p1.x * width, p1.y * height,
+                                             (double)width, (double)height, a, b))
+                continue;
+
+            const double dx = b.x - a.x;
+            const double dy = b.y - a.y;
+            const double len = std::hypot(dx, dy);
+            if (len < 0.001)
+                continue;
+            const double nx = -dy / len * thickness * 0.5;
+            const double ny =  dx / len * thickness * 0.5;
+            const PinFXPoint v0{a.x + nx, a.y + ny};
+            const PinFXPoint v1{b.x + nx, b.y + ny};
+            const PinFXPoint v2{b.x - nx, b.y - ny};
+            const PinFXPoint v3{a.x - nx, a.y - ny};
+            gs_vertex2f((float)v0.x, (float)v0.y);
+            gs_vertex2f((float)v1.x, (float)v1.y);
+            gs_vertex2f((float)v2.x, (float)v2.y);
+            gs_vertex2f((float)v0.x, (float)v0.y);
+            gs_vertex2f((float)v2.x, (float)v2.y);
+            gs_vertex2f((float)v3.x, (float)v3.y);
+        }
+        gs_render_stop(GS_TRIS);
+    }
+}
+
+
 void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
 {
     const enum gs_color_space currentSpace = gs_get_color_space();
@@ -320,6 +465,20 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 }
             }
             gs_render_stop(GS_TRIS);
+        }
+
+        // Exact Cyan-guide draw call from f712bce: after the warped mesh,
+        // inside the same 4x antialias render target.
+        if (c->filterSource) {
+            obs_data_t *guideSettings = obs_source_get_settings(c->filterSource);
+            const bool showGuides = obs_data_get_bool(guideSettings, "show_guides");
+            obs_data_release(guideSettings);
+            if (showGuides) {
+                gs_blend_state_push();
+                gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+                pinfx_draw_extended_guides(c, aaWidth, aaHeight);
+                gs_blend_state_pop();
+            }
         }
 
         gs_blend_state_pop();
