@@ -646,6 +646,7 @@ bool shouldLogShiftDrag()
     last = now;
     return true;
 }
+} // namespace
 
 void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 {
