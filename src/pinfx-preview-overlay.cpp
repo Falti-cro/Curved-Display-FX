@@ -12,6 +12,11 @@
 #include <QCursor>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QGroupBox>
+#include <QGridLayout>
+#include <QFormLayout>
+#include <QStyle>
+#include <QSizePolicy>
 #include <QPlatformSurfaceEvent>
 #include <QWindow>
 
@@ -563,20 +568,68 @@ void PinFXPreviewOverlay::tick()
     }
     filtersWindow = window;
     if (window) {
-        // OBS creates property buttons as QPushButtons with QSizePolicy::Maximum.
-        // Give these two controls an explicit, identical width instead of
-        // trying to equalize their widths by padding their text.
-        constexpr int mirrorButtonWidth = 120; // Qt logical pixels
-        const auto buttons = window->findChildren<QPushButton *>();
-        for (QPushButton *button : buttons) {
-            const QString text = button->text().trimmed();
-            if (text == QStringLiteral("Flip Vertical") ||
-                text == QStringLiteral("Flip Horizontal")) {
-                if (button->width() != mirrorButtonWidth ||
-                    button->minimumWidth() != mirrorButtonWidth ||
-                    button->maximumWidth() != mirrorButtonWidth)
-                    button->setFixedWidth(mirrorButtonWidth);
+        // OBS 28 builds every group with a QFormLayout and stacks button
+        // properties vertically. Replace only the Transform group's layout
+        // with a native QGridLayout, keeping the original OBS QPushButtons
+        // (and therefore their property callbacks) intact.
+        for (QGroupBox *group : window->findChildren<QGroupBox *>()) {
+            if (group->title() != QStringLiteral("Transform"))
+                continue;
+            auto *form = qobject_cast<QFormLayout *>(group->layout());
+            if (!form)
+                continue;
+
+            QPushButton *rotateCCW = nullptr;
+            QPushButton *rotateCW = nullptr;
+            QPushButton *flipH = nullptr;
+            QPushButton *flipV = nullptr;
+            for (QPushButton *button : group->findChildren<QPushButton *>()) {
+                const QString text = button->text().trimmed();
+                if (text == QStringLiteral("-90°")) rotateCCW = button;
+                else if (text == QStringLiteral("+90°")) rotateCW = button;
+                else if (text == QStringLiteral("Flip H")) flipH = button;
+                else if (text == QStringLiteral("Flip V")) flipV = button;
             }
+            if (!rotateCCW || !rotateCW || !flipH || !flipV)
+                continue;
+
+            if (group->property("pinfxGridLayoutInstalled").toBool())
+                continue;
+
+            const int marginsLeft = form->contentsMargins().left();
+            const int marginsTop = form->contentsMargins().top();
+            const int marginsRight = form->contentsMargins().right();
+            const int marginsBottom = form->contentsMargins().bottom();
+            while (QLayoutItem *item = form->takeAt(0))
+                delete item;
+            delete form;
+
+            auto *grid = new QGridLayout(group);
+            grid->setContentsMargins(marginsLeft, marginsTop,
+                                     marginsRight, marginsBottom);
+            grid->setHorizontalSpacing(8);
+            grid->setVerticalSpacing(6);
+            grid->setColumnStretch(0, 1);
+            grid->setColumnStretch(1, 1);
+
+            const auto prepareButton = [](QPushButton *button,
+                                          QStyle::StandardPixmap icon) {
+                button->setIcon(button->style()->standardIcon(icon));
+                button->setSizePolicy(QSizePolicy::Expanding,
+                                      QSizePolicy::Fixed);
+                button->setMinimumWidth(0);
+                button->setMaximumWidth(QWIDGETSIZE_MAX);
+            };
+            prepareButton(rotateCCW, QStyle::SP_ArrowBack);
+            prepareButton(rotateCW, QStyle::SP_ArrowForward);
+            prepareButton(flipH, QStyle::SP_ArrowLeftRight);
+            prepareButton(flipV, QStyle::SP_ArrowUpDown);
+
+            grid->addWidget(rotateCCW, 0, 0);
+            grid->addWidget(rotateCW, 0, 1);
+            grid->addWidget(flipH, 1, 0);
+            grid->addWidget(flipV, 1, 1);
+            group->setProperty("pinfxGridLayoutInstalled", true);
         }
     }
     if (!window) {
