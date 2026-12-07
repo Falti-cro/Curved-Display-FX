@@ -41,6 +41,8 @@ private:
     obs_weak_source_t *targetSource = nullptr;
     obs_weak_source_t *filterSource = nullptr;
     obs_display_t *displayHandle = nullptr;
+    uint32_t originalDisplayBackgroundColor = 0;
+    bool hasOriginalDisplayBackgroundColor = false;
     bool editMode = false;
     int draggingCorner = -1;
     int draggingEdge = -1;
