@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <QWidget>
+#include <QCursor>
 #include <QWindow>
 
 #include <array>
@@ -33,6 +34,10 @@ private:
     void drawHandles(uint32_t cx, uint32_t cy);
 
     QTimer scanTimer;
+    QTimer shiftCursorTimer;
+    Qt::CursorShape edgeNormalCursor = Qt::ArrowCursor;
+    Qt::CursorShape edgeShiftCursor = Qt::ArrowCursor;
+    bool shiftCursorShiftDown = false;
     QPointer<QWidget> filtersWindow;
     QPointer<QWidget> displayWidget;
     QPointer<QWindow> displayWindow;
