@@ -318,30 +318,29 @@ void rectOutline(double x, double y, double width, double height, double thickne
     if (width <= 0.0 || height <= 0.0 || thickness <= 0.0)
         return;
 
-    // The OBS display callback is rasterized in physical display pixels.
-    // Snap the outline bounds and thickness to whole pixels so each side
-    // receives the same exact number of covered pixels (no fractional edge
-    // coverage causing thinner vertical sides).
-    const double left = std::floor(x + 0.5);
-    const double top = std::floor(y + 0.5);
-    const double right = std::floor(x + width + 0.5);
-    const double bottom = std::floor(y + height + 0.5);
+    // Snap every edge inward to the pixel grid. The outline therefore
+    // stays completely inside the fitted canvas even when that canvas
+    // touches the OBS display's clipping boundary.
+    const double left = std::ceil(x);
+    const double top = std::ceil(y);
+    const double right = std::floor(x + width);
+    const double bottom = std::floor(y + height);
     const double t = std::max(1.0, std::floor(thickness + 0.5));
     const double w = right - left;
     const double h = bottom - top;
     if (w <= 0.0 || h <= 0.0)
         return;
 
-    const double sideT = std::min(t, w * 0.5);
-    const double sideH = std::max(0.0, h - 2.0 * t);
+    const double horizontalT = std::min(t, h);
+    const double verticalT = std::min(t, w);
+    const double middleH = std::max(0.0, h - 2.0 * horizontalT);
 
-    // Four non-overlapping, pixel-aligned strips. In particular, do not
-    // derive vertical thickness from a line primitive or fractional vertices.
-    filledRect(left, top, w, std::min(t, h));
-    filledRect(left, std::max(top, bottom - t), w, std::min(t, h));
-    filledRect(left, top + std::min(t, h), std::min(t, w), sideH);
-    filledRect(std::max(left, right - t), top + std::min(t, h),
-               std::min(t, w), sideH);
+    // Four non-overlapping, integer-aligned strips. All three pixels of
+    // every edge are drawn inward; none depend on pixels outside the clip.
+    filledRect(left, top, w, horizontalT);
+    filledRect(left, bottom - horizontalT, w, horizontalT);
+    filledRect(left, top + horizontalT, verticalT, middleH);
+    filledRect(right - verticalT, top + horizontalT, verticalT, middleH);
 }
 
 
@@ -745,15 +744,13 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
                        std::max(0.0, cx - (canvas.x + canvas.w)), canvas.h);
         });
 
-        // Red frame follows exactly the same fitted rectangle used by corner
-        // hit-testing and dragging; it does not move with the poster.
+        // Draw the 3 px red frame entirely inside the fitted canvas.
+        // The image geometry, canvas aspect ratio and drag coordinates are
+        // unchanged; only the outline's rasterization is inset to avoid clipping.
         const double frameThickness = 3.0;
         vec4_set(&color, 0.92f, 0.10f, 0.10f, 1.0f);
         drawSolid(solid, colorParam, color, [&] {
-            // Pixel alignment calibrated from the OBS preview capture:
-            // top -2 px, bottom +1 px, left -1 px, right +2 px.
-            rectOutline(canvas.x - 1.0, canvas.y - 2.0,
-                        canvas.w + 3.0, canvas.h + 3.0,
+            rectOutline(canvas.x, canvas.y, canvas.w, canvas.h,
                         frameThickness);
         });
 
