@@ -309,12 +309,7 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
     if (!solveHomography(c->corners, h))
         return;
 
-    // A projective transform maps each source edge to an exact straight line.
-    // Intersect that line with the output canvas instead of approximating it
-    // with an arbitrary +/-50,000-pixel segment.
-    // The source is zoomed around its center before the homography is
-    // applied (same transform as the image render path). Apply that exact
-    // normalized-coordinate transform to all four source corners as well.
+    // Keep the existing guide geometry and canvas clipping exactly as-is.
     const double zoom = std::clamp((double)c->zoom, 0.0, 1.0);
     const double inset = (1.0 - zoom) * 0.5;
     const Point q[4] = {
@@ -325,6 +320,12 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
     };
 
     const double thickness = std::max(2.0, std::min(width, height) / 700.0);
+    constexpr int featherBands = 32;
+    // The guide render target is already 4x. Add a finely stepped,
+    // half-output-pixel coverage ramp on both sides of each stroke.
+    // The final linear downsample combines these analytic coverage bands
+    // with the 4x subpixel samples for exceptionally smooth edges.
+    const double feather = 2.0;
     gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
     if (!solid)
         return;
@@ -332,41 +333,65 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
     if (!colorParam)
         return;
 
-    struct vec4 color;
-    vec4_set(&color, 0.10f, 0.82f, 1.0f, 1.0f);
-    gs_effect_set_vec4(colorParam, &color);
+    auto drawBand = [&](double innerHalfWidth, double outerHalfWidth,
+                        float alpha) {
+        struct vec4 color;
+        vec4_set(&color, 0.10f, 0.82f, 1.0f, alpha);
+        gs_effect_set_vec4(colorParam, &color);
 
-    while (gs_effect_loop(solid, "Solid")) {
-        gs_render_start(true);
-        for (int i = 0; i < 4; ++i) {
-            const Point p0 = q[i];
-            const Point p1 = q[(i + 1) % 4];
-            if (!std::isfinite(p0.x) || !std::isfinite(p0.y) ||
-                !std::isfinite(p1.x) || !std::isfinite(p1.y))
-                continue;
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(true);
+            for (int i = 0; i < 4; ++i) {
+                const Point p0 = q[i];
+                const Point p1 = q[(i + 1) % 4];
+                if (!std::isfinite(p0.x) || !std::isfinite(p0.y) ||
+                    !std::isfinite(p1.x) || !std::isfinite(p1.y))
+                    continue;
 
-            PinFXPoint a{p0.x * width, p0.y * height};
-            PinFXPoint b{p1.x * width, p1.y * height};
+                const double ax = p0.x * width;
+                const double ay = p0.y * height;
+                const double bx = p1.x * width;
+                const double by = p1.y * height;
+                const double dx = bx - ax;
+                const double dy = by - ay;
+                const double len = std::hypot(dx, dy);
+                if (len < 0.001)
+                    continue;
 
-            const double dx = b.x - a.x;
-            const double dy = b.y - a.y;
-            const double len = std::hypot(dx, dy);
-            if (len < 0.001)
-                continue;
-            const double nx = -dy / len * thickness * 0.5;
-            const double ny =  dx / len * thickness * 0.5;
-            const PinFXPoint v0{a.x + nx, a.y + ny};
-            const PinFXPoint v1{b.x + nx, b.y + ny};
-            const PinFXPoint v2{b.x - nx, b.y - ny};
-            const PinFXPoint v3{a.x - nx, a.y - ny};
-            gs_vertex2f((float)v0.x, (float)v0.y);
-            gs_vertex2f((float)v1.x, (float)v1.y);
-            gs_vertex2f((float)v2.x, (float)v2.y);
-            gs_vertex2f((float)v0.x, (float)v0.y);
-            gs_vertex2f((float)v2.x, (float)v2.y);
-            gs_vertex2f((float)v3.x, (float)v3.y);
+                const double nx = -dy / len;
+                const double ny = dx / len;
+                for (const double side : {-1.0, 1.0}) {
+                    const double inner = innerHalfWidth * side;
+                    const double outer = outerHalfWidth * side;
+                    const PinFXPoint v0{ax + nx * inner, ay + ny * inner};
+                    const PinFXPoint v1{bx + nx * inner, by + ny * inner};
+                    const PinFXPoint v2{bx + nx * outer, by + ny * outer};
+                    const PinFXPoint v3{ax + nx * outer, ay + ny * outer};
+                    gs_vertex2f((float)v0.x, (float)v0.y);
+                    gs_vertex2f((float)v1.x, (float)v1.y);
+                    gs_vertex2f((float)v2.x, (float)v2.y);
+                    gs_vertex2f((float)v0.x, (float)v0.y);
+                    gs_vertex2f((float)v2.x, (float)v2.y);
+                    gs_vertex2f((float)v3.x, (float)v3.y);
+                }
+            }
+            gs_render_stop(GS_TRIS);
         }
-        gs_render_stop(GS_TRIS);
+    };
+
+    // Opaque stroke core.
+    drawBand(0.0, thickness * 0.5, 1.0f);
+
+    // Smooth alpha falloff outside the core. 32 coverage steps across
+    // 0.5 final-output pixels avoid a visibly stair-stepped fringe.
+    for (int band = 0; band < featherBands; ++band) {
+        const double inner = thickness * 0.5 +
+            feather * (double)band / featherBands;
+        const double outer = thickness * 0.5 +
+            feather * (double)(band + 1) / featherBands;
+        const float alpha = 1.0f -
+            ((float)band + 0.5f) / (float)featherBands;
+        drawBand(inner, outer, alpha);
     }
 }
 
