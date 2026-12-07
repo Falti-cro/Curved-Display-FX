@@ -520,16 +520,30 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
         else
             obs_source_video_render(target);
 
-        // Composite guides into the source capture before the corner-pin
-        // mesh. The capture matrix is still active here, including c->zoom.
-        // Consequently the guides track the zoomed image and are clipped by
-        // the capture texture at the actual source-image boundary.
-        gs_blend_state_push();
-        gs_reset_blend_state();
-        gs_enable_blending(true);
-        gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
-        pinfx_draw_guides(c, baseWidth, baseHeight);
-        gs_blend_state_pop();
+        // Draw guides in source-pixel coordinates, using the same isolated
+        // capture-space setup as the last working implementation. The guides
+        // are composited into the captured texture before the corner-pin mesh.
+        // Their center axes remain centered while the source zoom changes;
+        // the capture texture clips their extents to the image boundary.
+        obs_data_t *guideSettings = obs_source_get_settings(c->filterSource);
+        const bool showGuides = obs_data_get_bool(guideSettings, "show_guides");
+        obs_data_release(guideSettings);
+        if (showGuides) {
+            gs_blend_state_push();
+            gs_reset_blend_state();
+            gs_enable_blending(true);
+            gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+            gs_viewport_push();
+            gs_projection_push();
+            gs_matrix_push();
+            gs_set_viewport(0, 0, (int)baseWidth, (int)baseHeight);
+            gs_ortho(0.0f, (float)baseWidth, 0.0f, (float)baseHeight, -100.0f, 100.0f);
+            pinfx_draw_guides(c, baseWidth, baseHeight);
+            gs_matrix_pop();
+            gs_projection_pop();
+            gs_viewport_pop();
+            gs_blend_state_pop();
+        }
 
         gs_blend_state_pop();
         gs_matrix_pop();
