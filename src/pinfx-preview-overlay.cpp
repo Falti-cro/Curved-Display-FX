@@ -669,6 +669,42 @@ void PinFXPreviewOverlay::drawPreview(void *data, uint32_t cx, uint32_t cy)
     static_cast<PinFXPreviewOverlay *>(data)->drawHandles(cx, cy);
 }
 
+
+namespace {
+bool shouldLogShiftDrag()
+{
+    using clock = std::chrono::steady_clock;
+    static clock::time_point last{};
+    const auto now = clock::now();
+    if (now - last < std::chrono::milliseconds(200))
+        return false;
+    last = now;
+    return true;
+}
+
+struct GuideFindData { obs_source_t *target; obs_sceneitem_t *item = nullptr; };
+bool findGuideItem(obs_scene_t *, obs_sceneitem_t *item, void *param)
+{
+    auto *find=static_cast<GuideFindData *>(param);
+    if(obs_sceneitem_get_source(item)==find->target) { find->item=item; return false; }
+    return true;
+}
+bool clipGuideLine(const Vec2 &a,const Vec2 &b,double width,double height,Vec2 &outA,Vec2 &outB)
+{
+    const double dx=b.x-a.x,dy=b.y-a.y;
+    double t0=-1.0e30,t1=1.0e30;
+    auto clip=[&](double p,double q) {
+        if(std::abs(p)<1.0e-12) return q>=0.0;
+        const double t=q/p;
+        if(p<0.0) t0=std::max(t0,t); else t1=std::min(t1,t);
+        return t0<=t1;
+    };
+    if(!clip(-dx,a.x)||!clip(dx,width-a.x)||!clip(-dy,a.y)||!clip(dy,height-a.y)) return false;
+    outA={a.x+t0*dx,a.y+t0*dy}; outB={a.x+t1*dx,a.y+t1*dy}; return true;
+}
+}
+
+
 void PinFXPreviewOverlay::drawMainPreview(void *data, uint32_t cx, uint32_t cy)
 {
     static_cast<PinFXPreviewOverlay *>(data)->drawPerspectiveGuides(cx, cy);
@@ -828,39 +864,6 @@ void PinFXPreviewOverlay::drawPerspectiveGuides(uint32_t, uint32_t)
     obs_source_release(filter);
 }
 
-namespace {
-bool shouldLogShiftDrag()
-{
-    using clock = std::chrono::steady_clock;
-    static clock::time_point last{};
-    const auto now = clock::now();
-    if (now - last < std::chrono::milliseconds(200))
-        return false;
-    last = now;
-    return true;
-}
-
-struct GuideFindData { obs_source_t *target; obs_sceneitem_t *item = nullptr; };
-bool findGuideItem(obs_scene_t *, obs_sceneitem_t *item, void *param)
-{
-    auto *find=static_cast<GuideFindData *>(param);
-    if(obs_sceneitem_get_source(item)==find->target) { find->item=item; return false; }
-    return true;
-}
-bool clipGuideLine(const Vec2 &a,const Vec2 &b,double width,double height,Vec2 &outA,Vec2 &outB)
-{
-    const double dx=b.x-a.x,dy=b.y-a.y;
-    double t0=-1.0e30,t1=1.0e30;
-    auto clip=[&](double p,double q) {
-        if(std::abs(p)<1.0e-12) return q>=0.0;
-        const double t=q/p;
-        if(p<0.0) t0=std::max(t0,t); else t1=std::min(t1,t);
-        return t0<=t1;
-    };
-    if(!clip(-dx,a.x)||!clip(dx,width-a.x)||!clip(-dy,a.y)||!clip(dy,height-a.y)) return false;
-    outA={a.x+t0*dx,a.y+t0*dy}; outB={a.x+t1*dx,a.y+t1*dy}; return true;
-}
-}
 
 // Render only the yellow connector strokes at 4x resolution, then explicitly
 // linearly downsample them into the OBS preview. No outline or dark fringe.
