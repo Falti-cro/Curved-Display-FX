@@ -691,26 +691,29 @@ void PinFXPreviewOverlay::tick()
                                      8, marginsBottom);
             grid->setHorizontalSpacing(8);
             grid->setVerticalSpacing(6);
-            grid->setColumnStretch(0, 1);
-            grid->setColumnStretch(1, 1);
+            grid->setColumnStretch(0, 0);
+            grid->setColumnStretch(1, 0);
+            grid->setColumnMinimumWidth(0, 0);
+            grid->setColumnMinimumWidth(1, 0);
+            grid->setAlignment(Qt::AlignLeft);
 
             const auto prepareButton = [](QPushButton *button,
                                           QStyle::StandardPixmap icon) {
                 button->setIcon(button->style()->standardIcon(icon));
-                button->setSizePolicy(QSizePolicy::Expanding,
+                button->setSizePolicy(QSizePolicy::Fixed,
                                       QSizePolicy::Fixed);
                 button->setMinimumWidth(0);
-                button->setMaximumWidth(QWIDGETSIZE_MAX);
+                button->setMaximumWidth(110);
             };
             prepareButton(rotateCCW, QStyle::SP_ArrowBack);
             prepareButton(rotateCW, QStyle::SP_ArrowForward);
             flipH->setText(QStringLiteral("↔  Flip H"));
             flipV->setText(QStringLiteral("↕  Flip V"));
             for (QPushButton *button : {flipH, flipV}) {
-                button->setSizePolicy(QSizePolicy::Expanding,
+                button->setSizePolicy(QSizePolicy::Fixed,
                                       QSizePolicy::Fixed);
                 button->setMinimumWidth(0);
-                button->setMaximumWidth(QWIDGETSIZE_MAX);
+                button->setMaximumWidth(110);
             }
 
             grid->addWidget(rotateCCW, 0, 0);
