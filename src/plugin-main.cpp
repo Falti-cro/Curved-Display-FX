@@ -29,6 +29,8 @@ struct PinFXFilter {
     std::atomic_bool stateSent{false};
     std::array<float,8> corners{{0,0,1,0,1,1,0,1}};
     float zoom=1.0f;
+    float rotation=0.0f;
+    uint32_t guideColor=0xFFFFD11A;
     bool mirrorVertical=false;
     bool mirrorHorizontal=false;
     bool processedFrame=false;
@@ -77,6 +79,8 @@ void load_transform(PinFXFilter *c,obs_data_t *s){
                             {"corner_br_x","corner_br_y"},{"corner_bl_x","corner_bl_y"}};
     for(int i=0;i<4;i++){c->corners[i*2]=(float)obs_data_get_double(s,keys[i][0]);c->corners[i*2+1]=(float)obs_data_get_double(s,keys[i][1]);}
     c->zoom=(float)obs_data_get_double(s,"zoom");
+    c->rotation=(float)obs_data_get_double(s,"rotation");
+    c->guideColor=(uint32_t)obs_data_get_int(s,"guide_color");
     c->mirrorVertical=obs_data_get_bool(s,"mirror_vertical");
     c->mirrorHorizontal=obs_data_get_bool(s,"mirror_horizontal");
 }
@@ -124,10 +128,42 @@ bool pinfx_toggle_mirror_horizontal(obs_properties_t *, obs_property_t *, void *
     obs_data_release(settings);
     return false;
 }
+bool pinfx_rotate_ccw(obs_properties_t *, obs_property_t *, void *data)
+{
+    auto *c=static_cast<PinFXFilter *>(data);
+    if (!c || !c->filterSource)
+        return false;
+    obs_data_t *settings=obs_source_get_settings(c->filterSource);
+    double angle=std::fmod(obs_data_get_double(settings,"rotation")-90.0+360.0,360.0);
+    obs_data_set_double(settings,"rotation",angle);
+    obs_source_update(c->filterSource,settings);
+    obs_data_release(settings);
+    return true;
+}
+bool pinfx_rotate_cw(obs_properties_t *, obs_property_t *, void *data)
+{
+    auto *c=static_cast<PinFXFilter *>(data);
+    if (!c || !c->filterSource)
+        return false;
+    obs_data_t *settings=obs_source_get_settings(c->filterSource);
+    double angle=std::fmod(obs_data_get_double(settings,"rotation")+90.0,360.0);
+    obs_data_set_double(settings,"rotation",angle);
+    obs_source_update(c->filterSource,settings);
+    obs_data_release(settings);
+    return true;
+}
 obs_properties_t *pinfx_filter_properties(void *data){
     obs_properties_t*p=obs_properties_create();
     obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
+    obs_properties_add_color_alpha(p,"guide_color","Perspective guide color");
     obs_properties_add_bool(p,"show_guides","Show perspective guides inside image");
+    obs_properties_add_float_slider(p,"rotation","Rotation",0.0,360.0,0.1);
+    // OBS' standard filter-properties API stacks buttons vertically; it has
+    // no horizontal button-row control.
+    obs_properties_add_button2(p,"rotate_ccw","Rotate 90° counter-clockwise",
+                               pinfx_rotate_ccw,data);
+    obs_properties_add_button2(p,"rotate_cw","Rotate 90° clockwise",
+                               pinfx_rotate_cw,data);
     obs_properties_add_button2(p,"mirror_vertical","Flip Vertical",
                                pinfx_toggle_mirror_vertical,data);
     obs_properties_add_button2(p,"mirror_horizontal","Flip Horizontal",
@@ -136,6 +172,8 @@ obs_properties_t *pinfx_filter_properties(void *data){
 }
 void pinfx_filter_defaults(obs_data_t*s){
     obs_data_set_default_double(s,"zoom",1.0);
+    obs_data_set_default_double(s,"rotation",0.0);
+    obs_data_set_default_int(s,"guide_color",0xFFFFD11A);
     obs_data_set_default_bool(s,"show_guides",false);
     obs_data_set_default_bool(s,"mirror_vertical",false);
     obs_data_set_default_bool(s,"mirror_horizontal",false);
@@ -318,11 +356,25 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
     // normalized-coordinate transform to all four source corners as well.
     const double zoom = std::clamp((double)c->zoom, 0.0, 1.0);
     const double inset = (1.0 - zoom) * 0.5;
+    const double angle = (double)c->rotation * 0.017453292519943295;
+    const double cs = std::cos(angle);
+    const double sn = std::sin(angle);
+    auto rotateSourcePoint = [&](double u, double v) {
+        const double x = u - 0.5;
+        const double y = v - 0.5;
+        return Point{0.5 + cs*x - sn*y, 0.5 + sn*x + cs*y};
+    };
+    const Point rotated[4] = {
+        rotateSourcePoint(inset, inset),
+        rotateSourcePoint(inset + zoom, inset),
+        rotateSourcePoint(inset + zoom, inset + zoom),
+        rotateSourcePoint(inset, inset + zoom)
+    };
     const Point q[4] = {
-        mapPoint(h, inset, inset),
-        mapPoint(h, inset + zoom, inset),
-        mapPoint(h, inset + zoom, inset + zoom),
-        mapPoint(h, inset, inset + zoom)
+        mapPoint(h, rotated[0].x, rotated[0].y),
+        mapPoint(h, rotated[1].x, rotated[1].y),
+        mapPoint(h, rotated[2].x, rotated[2].y),
+        mapPoint(h, rotated[3].x, rotated[3].y)
     };
 
     const double thickness = std::max(2.0, std::min(width, height) / 700.0);
@@ -334,7 +386,7 @@ void pinfx_draw_extended_guides(const PinFXFilter *c, uint32_t width, uint32_t h
         return;
 
     struct vec4 color;
-    vec4_set(&color, 0.10f, 0.82f, 1.0f, 1.0f);
+    vec4_from_rgba(&color, c->guideColor);
     gs_effect_set_vec4(colorParam, &color);
 
     while (gs_effect_loop(solid, "Solid")) {
@@ -614,6 +666,8 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
         // normalized source space around the canvas center, before mapping
         // source pixels to the [-1,+1] capture texture.
         gs_matrix_scale3f(c->zoom, c->zoom, 1.0f);
+        gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f,
+                          c->rotation * 0.017453292519943295f);
         gs_matrix_translate3f(-1.0f, -1.0f, 0.0f);
         gs_matrix_scale3f(2.0f / w, 2.0f / h, 1.0f);
 
