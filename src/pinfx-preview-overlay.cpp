@@ -14,6 +14,7 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QGroupBox>
+#include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QFormLayout>
 #include <QStyle>
@@ -569,21 +570,51 @@ void PinFXPreviewOverlay::tick()
     }
     filtersWindow = window;
     if (window) {
-        // Keep the one-line Shift hint left-aligned and let its label fill the
-        // available field width; OBS' default QLabel size can appear centered.
+        // OBS places OBS_TEXT_INFO in the right-hand field column by default.
+        // Make the Shift hint span the full properties row so its left edge
+        // aligns with the other controls.
+        QWidget *propertiesContainer =
+            window->findChild<QWidget *>(QStringLiteral("PropertiesContainer"));
+        auto *propertiesForm = propertiesContainer
+            ? qobject_cast<QFormLayout *>(propertiesContainer->layout()) : nullptr;
         for (QLabel *label : window->findChildren<QLabel *>()) {
             if (label->text() == QStringLiteral("Hold SHIFT to move sides parallel")) {
                 label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
                 label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+                if (propertiesForm) {
+                    int row = -1;
+                    QFormLayout::ItemRole role;
+                    const int index = propertiesForm->indexOf(label);
+                    if (index >= 0) {
+                        propertiesForm->getItemPosition(index, &row, &role);
+                        QLayoutItem *oldItem = propertiesForm->takeAt(index);
+                        delete oldItem;
+                        if (row >= 0)
+                            propertiesForm->setWidget(
+                                row, QFormLayout::SpanningRole, label);
+                    }
+                }
+            }
+
+            const QString text = label->text();
+            if (text == QStringLiteral("Zoom") ||
+                text == QStringLiteral("Rotation")) {
+                label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+                label->setFixedWidth(72);
             }
         }
+
+        // Identical spin-box widths make the Zoom and Rotation sliders end
+        // at the same x-coordinate and give both numeric controls equal width.
+        for (QDoubleSpinBox *spin : window->findChildren<QDoubleSpinBox *>())
+            spin->setFixedWidth(68);
 
         // OBS 28 builds every group with a QFormLayout and stacks button
         // properties vertically. Replace only the Transform group's layout
         // with a native QGridLayout, keeping the original OBS QPushButtons
         // (and therefore their property callbacks) intact.
         for (QGroupBox *group : window->findChildren<QGroupBox *>()) {
-            if (group->title() != QStringLiteral("Transform"))
+            if (group->title() != QStringLiteral("Standard Transformations"))
                 continue;
             auto *form = qobject_cast<QFormLayout *>(group->layout());
             if (!form)
