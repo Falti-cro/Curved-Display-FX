@@ -407,16 +407,33 @@ PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
     scanTimer.setInterval(kPollIntervalMs);
     connect(&scanTimer, &QTimer::timeout, this, [this] { tick(); });
 
-    // Poll Shift while an edge is dragged. This avoids depending on Qt key
-    // events that OBS or another focused widget may consume.
+    // Poll modifiers while hovering a handle. OBS or another focused
+    // widget may consume Qt key events, so update the cursor independently.
     shiftCursorTimer.setInterval(16);
     connect(&shiftCursorTimer, &QTimer::timeout, this, [this] {
-        if (!displayWidget || !hoveringEdge ||
+        if (!displayWidget ||
+            (!hoveringEdge && !hoveringCorner) ||
             draggingCorner >= 0 || draggingWhole) {
             return;
         }
-        const bool shiftDown =
-            (QApplication::queryKeyboardModifiers() & Qt::ShiftModifier) != 0;
+        const Qt::KeyboardModifiers modifiers =
+            QApplication::queryKeyboardModifiers();
+        const bool shiftDown = (modifiers & Qt::ShiftModifier) != 0;
+        const bool altDown = (modifiers & Qt::AltModifier) != 0;
+
+        if (hoveringCorner) {
+            if (shiftDown && altDown) {
+                displayWidget->setCursor(Qt::CrossCursor);
+            } else if (shiftDown) {
+                displayWidget->setCursor(Qt::SizeHorCursor);
+            } else if (altDown) {
+                displayWidget->setCursor(Qt::SizeVerCursor);
+            } else {
+                displayWidget->setCursor(Qt::CrossCursor);
+            }
+            return;
+        }
+
         if (shiftDown != shiftCursorShiftDown) {
             shiftCursorShiftDown = shiftDown;
             displayWidget->setCursor(
@@ -961,6 +978,8 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 
     if (event->type() == QEvent::Leave) {
         hoveringEdge = false;
+        hoveringCorner = false;
+        shiftCursorTimer.stop();
         if (draggingEdge < 0 && draggingCorner < 0 && !draggingWhole)
             displayWidget->unsetCursor();
         return QObject::eventFilter(watched, event);
@@ -1138,6 +1157,8 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             if (source)
                 obs_source_release(source);
             hoveringEdge = false;
+            hoveringCorner = false;
+            shiftCursorTimer.stop();
             displayWidget->unsetCursor();
             return QObject::eventFilter(watched, event);
         }
@@ -1198,8 +1219,20 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 
             if (onCorner) {
                 hoveringEdge = false;
-                displayWidget->setCursor(Qt::CrossCursor); // Precision Select
+                hoveringCorner = true;
+                shiftCursorTimer.start();
+                const Qt::KeyboardModifiers modifiers =
+                    QApplication::queryKeyboardModifiers();
+                const bool shiftDown = (modifiers & Qt::ShiftModifier) != 0;
+                const bool altDown = (modifiers & Qt::AltModifier) != 0;
+                if (shiftDown && !altDown)
+                    displayWidget->setCursor(Qt::SizeHorCursor);
+                else if (altDown && !shiftDown)
+                    displayWidget->setCursor(Qt::SizeVerCursor);
+                else
+                    displayWidget->setCursor(Qt::CrossCursor);
             } else if (onEdge>=0) {
+                hoveringCorner = false;
                 const Vec2 edge{p[(onEdge+1)%4].x-p[onEdge].x,
                                 p[(onEdge+1)%4].y-p[onEdge].y};
                 const double length = std::hypot(edge.x, edge.y);
@@ -1211,6 +1244,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     edgeShiftCursor = std::abs(tx)>=std::abs(ty)
                         ? Qt::SizeHorCursor : Qt::SizeVerCursor;
                     hoveringEdge = true;
+                    shiftCursorTimer.start();
                     shiftCursorShiftDown =
                         (QApplication::queryKeyboardModifiers() & Qt::ShiftModifier) != 0;
                     displayWidget->setCursor(
@@ -1218,9 +1252,13 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 }
             } else if (pointInQuad({px,py},p)) {
                 hoveringEdge = false;
+                hoveringCorner = false;
+                shiftCursorTimer.stop();
                 displayWidget->setCursor(Qt::PointingHandCursor);
             } else {
                 hoveringEdge = false;
+                hoveringCorner = false;
+                shiftCursorTimer.stop();
                 displayWidget->unsetCursor();
             }
         }
