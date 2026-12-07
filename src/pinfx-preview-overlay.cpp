@@ -1299,6 +1299,88 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         return QObject::eventFilter(watched, event);
     }
 
+    // Arrow keys nudge the selected corner while the left mouse button
+    // remains held down on that corner handle.
+    if (event->type() == QEvent::KeyPress && draggingCorner >= 0 &&
+        (QApplication::mouseButtons() & Qt::LeftButton)) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        double dx = 0.0, dy = 0.0;
+        switch (key->key()) {
+        case Qt::Key_Left:  dx = -1.0; break;
+        case Qt::Key_Right: dx =  1.0; break;
+        case Qt::Key_Up:    dy = -1.0; break;
+        case Qt::Key_Down:  dy =  1.0; break;
+        default: return QObject::eventFilter(watched, event);
+        }
+
+        obs_source_t *filter = nullptr;
+        obs_source_t *source = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if (filterSource) filter = obs_weak_source_get_source(filterSource);
+            if (targetSource) source = obs_weak_source_get_source(targetSource);
+        }
+        if (!filter || !source) {
+            if (filter) obs_source_release(filter);
+            if (source) obs_source_release(source);
+            return true;
+        }
+
+        const double dpr = displayWidget->devicePixelRatioF();
+        const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
+        const uint32_t dh = (uint32_t)std::max(1.0, displayWidget->height() * dpr);
+        const Rect canvas = fittedImageRect(obs_source_get_base_width(source),
+                                            obs_source_get_base_height(source), dw, dh);
+        const Rect r = insetImageRect(canvas, kPreviewFrameThickness);
+        obs_data_t *settings = obs_source_get_settings(filter);
+        const double zoom = std::clamp(obs_data_get_double(settings, "zoom"), 0.1, 1.0);
+        const double rotation = obs_data_get_double(settings, "rotation");
+        obs_data_release(settings);
+
+        Corners corners = readCorners(filter);
+        double homography[8];
+        if (r.w > 0.0 && r.h > 0.0 && solveHomography(corners, homography)) {
+            const uint32_t sourceW = obs_source_get_base_width(source);
+            const uint32_t sourceH = obs_source_get_base_height(source);
+            const double inset = (1.0 - zoom) * 0.5;
+            const Point inner[4] = {
+                rotateSourcePoint(inset, inset, rotation, zoom, sourceW, sourceH),
+                rotateSourcePoint(1.0-inset, inset, rotation, zoom, sourceW, sourceH),
+                rotateSourcePoint(1.0-inset, 1.0-inset, rotation, zoom, sourceW, sourceH),
+                rotateSourcePoint(inset, 1.0-inset, rotation, zoom, sourceW, sourceH)
+            };
+            Corners visible{};
+            for (int i = 0; i < 4; ++i) {
+                const Point p = mapPoint(homography, inner[i].x, inner[i].y);
+                visible[i] = {p.x, p.y};
+            }
+            Corners candidate = visible;
+            candidate[draggingCorner].x += dx / r.w;
+            candidate[draggingCorner].y += dy / r.h;
+            const Corners limited = constrainCornerMove(visible, candidate, 0.0, 0.0);
+
+            const Point unit[4] = {{0,0},{1,0},{1,1},{0,1}};
+            Point src[4], dst[4];
+            for (int i = 0; i < 4; ++i) {
+                src[i] = inner[i];
+                dst[i] = {limited[i].x, limited[i].y};
+            }
+            double adjusted[8];
+            if (solveHomographyFromPoints(src, dst, adjusted)) {
+                for (int i = 0; i < 4; ++i) {
+                    const Point p = mapPoint(adjusted, unit[i].x, unit[i].y);
+                    corners[i] = {p.x, p.y};
+                }
+                writeCorners(filter, corners);
+                displayWidget->update();
+            }
+        }
+        obs_source_release(source);
+        obs_source_release(filter);
+        key->accept();
+        return true;
+    }
+
     if (event->type() == QEvent::MouseMove &&
         (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
