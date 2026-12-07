@@ -1163,8 +1163,11 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                     visible[i]={p.x,p.y};
                 }
                 candidate=visible;
-                const double marginX = 7.5 * dpr / r.w;
-                const double marginY = 7.5 * dpr / r.h;
+                // Corner handles must be able to reach the exact source
+                // boundaries. A nonzero safety margin leaves a visible gap
+                // between the transformed image and the OBS source bounds.
+                constexpr double marginX = 0.0;
+                constexpr double marginY = 0.0;
                 candidate[draggingCorner]={
                     allowOutside ? targetX : std::clamp(targetX,marginX,1.0-marginX),
                     allowOutside ? targetY : std::clamp(targetY,marginY,1.0-marginY)
