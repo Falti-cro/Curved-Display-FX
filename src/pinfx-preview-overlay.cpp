@@ -409,7 +409,7 @@ PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
             return;
         }
         const bool shiftDown =
-            (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
+            (QApplication::queryKeyboardModifiers() & Qt::ShiftModifier) != 0;
         if (shiftDown != shiftCursorShiftDown) {
             shiftCursorShiftDown = shiftDown;
             displayWidget->setCursor(
@@ -978,7 +978,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 const double tx=edgeVector.x/edgeLength;
                 const double ty=edgeVector.y/edgeLength;
                 const bool alongEdge =
-                    (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
+                    (QApplication::queryKeyboardModifiers() & Qt::ShiftModifier) != 0;
                 const double axisX=alongEdge ? tx : -ty;
                 const double axisY=alongEdge ? ty : tx;
                 edgeNormalCursor = std::abs(-ty)>=std::abs(tx)
@@ -1110,7 +1110,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                         ? Qt::SizeHorCursor : Qt::SizeVerCursor;
                     hoveringEdge = true;
                     shiftCursorShiftDown =
-                        (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
+                        (QApplication::queryKeyboardModifiers() & Qt::ShiftModifier) != 0;
                     displayWidget->setCursor(
                         shiftCursorShiftDown ? edgeShiftCursor : edgeNormalCursor);
                 }
@@ -1148,7 +1148,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         }
 
         const bool shiftHeld =
-            (QApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
+            (QApplication::queryKeyboardModifiers() & Qt::ShiftModifier) != 0;
         const Qt::KeyboardModifiers eventModifiers = mouse->modifiers();
         const double dpr = displayWidget->devicePixelRatioF();
         const uint32_t dw = (uint32_t)std::max(1.0, displayWidget->width() * dpr);
