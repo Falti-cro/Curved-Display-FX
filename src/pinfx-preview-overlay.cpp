@@ -622,8 +622,14 @@ void PinFXPreviewOverlay::tick()
             };
             prepareButton(rotateCCW, QStyle::SP_ArrowBack);
             prepareButton(rotateCW, QStyle::SP_ArrowForward);
-            prepareButton(flipH, QStyle::SP_ArrowLeftRight);
-            prepareButton(flipV, QStyle::SP_ArrowUpDown);
+            flipH->setText(QStringLiteral("↔  Flip H"));
+            flipV->setText(QStringLiteral("↕  Flip V"));
+            for (QPushButton *button : {flipH, flipV}) {
+                button->setSizePolicy(QSizePolicy::Expanding,
+                                      QSizePolicy::Fixed);
+                button->setMinimumWidth(0);
+                button->setMaximumWidth(QWIDGETSIZE_MAX);
+            }
 
             grid->addWidget(rotateCCW, 0, 0);
             grid->addWidget(rotateCW, 0, 1);
