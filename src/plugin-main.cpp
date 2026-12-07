@@ -186,6 +186,63 @@ void addVertex(double x,double y,double u,double v){
     gs_vertex2f((float)x,(float)y);
 }
 
+void pinfx_draw_guides(PinFXFilter *c, uint32_t width, uint32_t height)
+{
+    obs_data_t *settings = obs_source_get_settings(c->filterSource);
+    const bool showGuides = obs_data_get_bool(settings, "show_guides");
+    obs_data_release(settings);
+    if (!showGuides)
+        return;
+
+    gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+    if (!solid)
+        return;
+    gs_eparam_t *colorParam = gs_effect_get_param_by_name(solid, "color");
+    if (!colorParam)
+        return;
+
+    struct vec4 color;
+    vec4_set(&color, 0.10f, 0.82f, 1.0f, 0.88f);
+    gs_effect_set_vec4(colorParam, &color);
+
+    const float thickness =
+        std::max(1.0f, (float)std::min(width, height) / 900.0f);
+    const float x0 = 0.0f;
+    const float y0 = 0.0f;
+    const float x1 = (float)width;
+    const float y1 = (float)height;
+    const float mx = x1 * 0.5f;
+    const float my = y1 * 0.5f;
+    const float half = thickness * 0.5f;
+
+    while (gs_effect_loop(solid, "Solid")) {
+        gs_render_start(true);
+
+        // Draw in the original source's pixel coordinates. This call runs
+        // before the capture matrix is popped, so the exact same c->zoom
+        // transform used for the source is applied to the guides as well.
+        // The capture texture clips them at the zoomed source-image bounds;
+        // the subsequent corner-pin mesh warps image and guides together.
+        gs_vertex2f(x0, my - half);
+        gs_vertex2f(x1, my - half);
+        gs_vertex2f(x1, my + half);
+
+        gs_vertex2f(x0, my - half);
+        gs_vertex2f(x1, my + half);
+        gs_vertex2f(x0, my + half);
+
+        gs_vertex2f(mx - half, y0);
+        gs_vertex2f(mx + half, y0);
+        gs_vertex2f(mx + half, y1);
+
+        gs_vertex2f(mx - half, y0);
+        gs_vertex2f(mx + half, y1);
+        gs_vertex2f(mx - half, y1);
+
+        gs_render_stop(GS_TRIS);
+    }
+}
+
 const char *pinfx_get_tech_name_and_multiplier(enum gs_color_space currentSpace,
                                                      enum gs_color_space sourceSpace,
                                                      float *multiplier)
@@ -463,18 +520,16 @@ void pinfx_filter_video_render(void *data, gs_effect_t *eff)
         else
             obs_source_video_render(target);
 
-        // Guides are composited into the captured image before corner pinning.
-        obs_data_t *guideSettings = obs_source_get_settings(c->filterSource);
-        const bool showGuides = obs_data_get_bool(guideSettings, "show_guides");
-        obs_data_release(guideSettings);
-        if (showGuides) {
-            gs_blend_state_push();
-            gs_reset_blend_state();
-            gs_enable_blending(true);
-            gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
-            // Guides are rendered after corner pinning to extend beyond the image.
-            gs_blend_state_pop();
-        }
+        // Composite guides into the source capture before the corner-pin
+        // mesh. The capture matrix is still active here, including c->zoom.
+        // Consequently the guides track the zoomed image and are clipped by
+        // the capture texture at the actual source-image boundary.
+        gs_blend_state_push();
+        gs_reset_blend_state();
+        gs_enable_blending(true);
+        gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+        pinfx_draw_guides(c, baseWidth, baseHeight);
+        gs_blend_state_pop();
 
         gs_blend_state_pop();
         gs_matrix_pop();
