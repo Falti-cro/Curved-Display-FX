@@ -788,6 +788,16 @@ void PinFXPreviewOverlay::tick()
         filterSelected = false;
     }
     filtersWindow = window;
+    if (!window) {
+        activeFilterList = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            filterSelected = false;
+        }
+        detachDrawCallback();
+        obs_source_release(target);
+        return;
+    }
 
     auto *effectList = window->findChild<QListWidget *>(
         QStringLiteral("effectFilters"));
@@ -970,15 +980,17 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     obs_source_t *filter = nullptr;
     obs_source_t *source = nullptr;
     bool enabled = false;
+    bool selected = false;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
         enabled = editMode;
+        selected = filterSelected;
         if (filterSource)
             filter = obs_weak_source_get_source(filterSource);
         if (targetSource)
             source = obs_weak_source_get_source(targetSource);
     }
-    if (!enabled || !filterSelected || !filter || !source || !cx || !cy) {
+    if (!enabled || !selected || !filter || !source || !cx || !cy) {
         if (source)
             obs_source_release(source);
         if (filter)
