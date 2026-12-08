@@ -949,7 +949,8 @@ void PinFXPreviewOverlay::tick()
     QWidget *newWidget = display;
     if (displayWidget != newWidget) {
         blog(LOG_INFO, "[3D PinFX] Preview widget change: old=%p new=%p display=%p",
-             displayWidget.data(), newWidget, display ? display->GetDisplay() : nullptr);
+             static_cast<void *>(displayWidget.data()), static_cast<void *>(newWidget),
+             display ? static_cast<void *>(display->GetDisplay()) : nullptr);
         if (displayWidget)
             displayWidget->removeEventFilter(this);
         shiftCursorTimer.stop();
@@ -1039,7 +1040,8 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
             blog(LOG_INFO,
                  "[3D PinFX] drawHandles skipped: editMode=%d selected=%d "
                  "filter=%p source=%p canvas=%ux%u",
-                 enabled, selected, filter, source, cx, cy);
+                 enabled, selected, static_cast<void *>(filter),
+                 static_cast<void *>(source), cx, cy);
         }
         if (source)
             obs_source_release(source);
@@ -1116,7 +1118,7 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         ? gs_effect_get_param_by_name(solid, "color") : nullptr;
     if (logRenderState)
         blog(LOG_INFO, "[3D PinFX] solid effect=%p color parameter=%p",
-             solid, colorParam);
+             static_cast<void *>(solid), static_cast<void *>(colorParam));
     if (solid && colorParam) {
         struct vec4 color;
 
