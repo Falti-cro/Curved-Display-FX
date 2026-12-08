@@ -6,6 +6,7 @@
 #include <QWidget>
 #include <QCursor>
 #include <QWindow>
+#include <QListWidget>
 
 #include <array>
 #include <mutex>
@@ -44,7 +45,7 @@ private:
     QPointer<QWidget> filtersWindow;
     QPointer<QListWidget> effectFilterList;
     QPointer<QListWidget> asyncFilterList;
-    QPointer<QWidget> activeFilterList;
+    QPointer<QListWidget> activeFilterList;
     QPointer<QWidget> displayWidget;
     QPointer<QWindow> displayWindow;
 
