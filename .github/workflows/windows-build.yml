@@ -71,6 +71,25 @@ jobs:
           Get-ChildItem $stage -Recurse -File | ForEach-Object {
             Write-Host ($_.FullName.Substring($stage.Length + 1))
           }
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress --yes
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force installer-output | Out-Null
+          $compiler = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6/ISCC.exe"
+          if (!(Test-Path $compiler)) { throw "Inno Setup compiler not found: $compiler" }
+          & $compiler "/DPluginVersion=${{ env.PLUGIN_BUILD_VERSION }}" "installer/setup.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          $setup = "installer-output/3D-PinFX-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe"
+          if (!(Test-Path $setup)) { throw "Setup executable not found: $setup" }
+      - name: Upload Windows setup.exe
+        uses: actions/upload-artifact@v6
+        with:
+          name: 3D-PinFX-Setup-${{ env.PLUGIN_BUILD_VERSION }}
+          path: installer-output/3D-PinFX-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe
+          if-no-files-found: error
       - name: Upload plugin package
         uses: actions/upload-artifact@v6
         with:

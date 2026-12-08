@@ -847,26 +847,14 @@ void PinFXPreviewOverlay::tick()
 
     obs_source_t *foundFilter =
         obs_source_get_filter_by_name(target, kFilterName);
-    static bool filterLookupFailureLogged = false;
     if (!foundFilter ||
         std::strcmp(obs_source_get_id(foundFilter), kFilterId) != 0) {
-        if (!filterLookupFailureLogged) {
-            blog(LOG_WARNING,
-                 "\n[3D PinFX] PINFX-FILTER NICHT GEFUNDEN\n"
-                 "  OBS-Quelle: %s\n"
-                 "  Gesuchter Filtername: %s\n"
-                 "  Erwartete Filter-ID: %s\n"
-                 "  Folge: Die Vorschau-Griffe bleiben ausgeschaltet.\n",
-                 name.toUtf8().constData(), kFilterName, kFilterId);
-            filterLookupFailureLogged = true;
-        }
         if (foundFilter)
             obs_source_release(foundFilter);
         detachDrawCallback();
         obs_source_release(target);
         return;
     }
-    filterLookupFailureLogged = false;
 
     const QListWidgetItem *activeItem =
         activeFilterList ? activeFilterList->currentItem() : nullptr;
@@ -875,50 +863,6 @@ void PinFXPreviewOverlay::tick()
         selectedFilter = activeItem->data(Qt::UserRole).value<OBSSource>();
 
     const bool selected = selectedFilter && selectedFilter == foundFilter;
-    const char *selectedName = selectedFilter
-        ? obs_source_get_name(selectedFilter) : nullptr;
-    const char *selectedId = selectedFilter
-        ? obs_source_get_id(selectedFilter) : nullptr;
-    const char *listName = activeFilterList == effectFilterList
-        ? "Effektfilter"
-        : activeFilterList == asyncFilterList ? "Audio-/Async-Filter"
-        : "Keine aktive Filterliste";
-    const QWidget *focusWidget = QApplication::focusWidget();
-
-    // The scan timer runs every 150 ms. Log only when the selection or
-    // relevant focus state changes, never once per timer tick.
-    static QString lastSelectionDiagnostic;
-    const QString diagnostic = QStringLiteral(
-        "%1|%2|%3|%4|%5|%6|%7")
-        .arg(listName)
-        .arg(activeFilterList ? activeFilterList->currentRow() : -1)
-        .arg(selectedName ? QString::fromUtf8(selectedName) : QStringLiteral("<kein Objekt>"))
-        .arg(selectedId ? QString::fromUtf8(selectedId) : QStringLiteral("<keine ID>"))
-        .arg(selected ? QStringLiteral("JA") : QStringLiteral("NEIN"))
-        .arg(focusWidget
-            ? QString::fromLatin1(focusWidget->metaObject()->className())
-            : QStringLiteral("<unbekannt>"))
-        .arg(enabled ? QStringLiteral("JA") : QStringLiteral("NEIN"));
-    if (diagnostic != lastSelectionDiagnostic) {
-        blog(LOG_INFO,
-             "\n[3D PinFX] FILTERAUSWAHL\n"
-             "  Aktive Liste: %s\n"
-             "  Ausgewählte Zeile: %d\n"
-             "  Filtername aus OBS-Objekt: %s\n"
-             "  Filter-ID: %s\n"
-             "  Ist genau der PinFX-Filter ausgewählt? %s\n"
-             "  Aktives Fenster-Steuerelement: %s\n"
-             "  PinFX-Bearbeitungsmodus: %s\n",
-             listName,
-             activeFilterList ? activeFilterList->currentRow() : -1,
-             selectedName ? selectedName : "(kein Filterobjekt in Qt::UserRole)",
-             selectedId ? selectedId : "(keine Filter-ID vorhanden)",
-             selected ? "JA" : "NEIN",
-             focusWidget ? focusWidget->metaObject()->className() : "(unbekannt)",
-             enabled ? "JA" : "NEIN");
-        lastSelectionDiagnostic = diagnostic;
-    }
-
     bool selectionChanged = false;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
@@ -975,12 +919,6 @@ void PinFXPreviewOverlay::tick()
 
     QWidget *newWidget = display;
     if (displayWidget != newWidget) {
-        blog(LOG_INFO,
-             "\n[3D PinFX] VORSCHAU-FENSTER\n"
-             "  OBS-Vorschau-Widget gefunden: %s\n"
-             "  Grafik-Ausgabefläche verfügbar: %s\n",
-             display ? "JA" : "NEIN",
-             display && display->GetDisplay() ? "JA" : "NEIN");
         if (displayWidget)
             displayWidget->removeEventFilter(this);
         shiftCursorTimer.stop();
@@ -1029,10 +967,6 @@ void PinFXPreviewOverlay::tick()
             obs_display_set_background_color(newHandle, 0xFF000000);
 
             obs_display_add_draw_callback(newHandle, drawPreview, this);
-            blog(LOG_INFO,
-                 "\n[3D PinFX] ZEICHENFUNKTION ANGEMELDET\n"
-                 "  OBS hat den PinFX-Zeichen-Callback erhalten.\n"
-                 "  Die gelben Griffe werden nur angezeigt, wenn PinFX in der Filterliste ausgewählt ist.\n");
         }
     }
 
@@ -1047,14 +981,6 @@ void PinFXPreviewOverlay::drawPreview(void *data, uint32_t cx, uint32_t cy)
 
 void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 {
-    static int lastLoggedRenderState = -1;
-    auto logRenderState = [](int state, const char *message) {
-        if (state == lastLoggedRenderState)
-            return;
-        lastLoggedRenderState = state;
-        blog(LOG_INFO, "\n[3D PinFX] VORSCHAU-ZEICHNUNG\n  %s\n", message);
-    };
-
     obs_source_t *filter = nullptr;
     obs_source_t *source = nullptr;
     bool enabled = false;
@@ -1069,13 +995,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
             source = obs_weak_source_get_source(targetSource);
     }
     if (!enabled || !selected || !filter || !source || !cx || !cy) {
-        const char *reason = !enabled ? "Bearbeitung ist ausgeschaltet."
-            : !selected ? "PinFX ist in der Filterliste nicht ausgewählt."
-            : !filter ? "Das PinFX-Filterobjekt ist nicht mehr verfügbar."
-            : !source ? "Die OBS-Quelle ist nicht mehr verfügbar."
-            : "Die Vorschau hat eine Breite oder Höhe von 0 Pixeln.";
-        const int state = !enabled ? 0 : !selected ? 1 : !filter ? 2 : !source ? 3 : 4;
-        logRenderState(state, reason);
         if (source)
             obs_source_release(source);
         if (filter)
@@ -1086,7 +1005,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     const uint32_t sourceW = obs_source_get_base_width(source);
     const uint32_t sourceH = obs_source_get_base_height(source);
     if (!sourceW || !sourceH) {
-        logRenderState(5, "Die OBS-Quelle meldet eine Bildgröße von 0 Pixeln.");
         obs_source_release(source);
         obs_source_release(filter);
         return;
@@ -1101,7 +1019,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     const Rect r = insetImageRect(canvas, kPreviewFrameThickness);
     double homography[8];
     if (!solveHomography(corners, homography)) {
-        logRenderState(6, "Die vier Eckpunkte ergeben keine gültige Perspektivfläche.");
         obs_source_release(source);
         obs_source_release(filter);
         return;
@@ -1135,27 +1052,7 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     gs_eparam_t *colorParam = solid
         ? gs_effect_get_param_by_name(solid, "color") : nullptr;
     if (!solid || !colorParam) {
-        logRenderState(7, "OBS stellt den Solid-Shader oder dessen Farbparameter nicht bereit. Die Griffe können deshalb nicht gezeichnet werden.");
     } else {
-        static bool successDetailsLogged = false;
-        const bool firstSuccessfulRender = !successDetailsLogged;
-        logRenderState(8, "Alles bereit: Filter ausgewählt, Eckpunkte berechnet und OBS-Solid-Shader verfügbar. Die roten Rahmen und gelben Griffe werden jetzt gezeichnet.");
-        if (firstSuccessfulRender) {
-            blog(LOG_INFO,
-                 "\n[3D PinFX] ZEICHENDETAILS\n"
-                 "  Vorschaufläche: %u x %u Pixel\n"
-                 "  Bildquelle: %u x %u Pixel\n"
-                 "  Linke obere Ecke:   X %.1f / Y %.1f\n"
-                 "  Rechte obere Ecke:  X %.1f / Y %.1f\n"
-                 "  Rechte untere Ecke: X %.1f / Y %.1f\n"
-                 "  Linke untere Ecke:  X %.1f / Y %.1f\n",
-                 cx, cy, sourceW, sourceH,
-                 points[0].x, points[0].y,
-                 points[1].x, points[1].y,
-                 points[2].x, points[2].y,
-                 points[3].x, points[3].y);
-            successDetailsLogged = true;
-        }
     }
     if (solid && colorParam) {
         struct vec4 color;
