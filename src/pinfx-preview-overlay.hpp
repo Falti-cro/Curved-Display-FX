@@ -42,6 +42,9 @@ private:
     bool hoveringEdge = false;
     bool hoveringCorner = false;
     QPointer<QWidget> filtersWindow;
+    QPointer<QListWidget> effectFilterList;
+    QPointer<QListWidget> asyncFilterList;
+    QPointer<QWidget> activeFilterList;
     QPointer<QWidget> displayWidget;
     QPointer<QWindow> displayWindow;
 
@@ -52,6 +55,7 @@ private:
     uint32_t originalDisplayBackgroundColor = 0;
     bool hasOriginalDisplayBackgroundColor = false;
     bool editMode = false;
+    bool filterSelected = false;
     int draggingCorner = -1;
     int draggingEdge = -1;
     bool draggingWhole = false;

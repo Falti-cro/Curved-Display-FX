@@ -24,6 +24,7 @@
 #include <QSizePolicy>
 #include <QPlatformSurfaceEvent>
 #include <QWindow>
+#include <QListWidget>
 
 #include <algorithm>
 #include <array>
@@ -775,7 +776,82 @@ void PinFXPreviewOverlay::tick()
             break;
         }
     }
+    if (filtersWindow != window) {
+        if (effectFilterList)
+            effectFilterList->removeEventFilter(this);
+        if (asyncFilterList)
+            asyncFilterList->removeEventFilter(this);
+        effectFilterList = nullptr;
+        asyncFilterList = nullptr;
+        activeFilterList = nullptr;
+        std::lock_guard<std::mutex> lock(stateMutex);
+        filterSelected = false;
+    }
     filtersWindow = window;
+
+    auto *effectList = window->findChild<QListWidget *>(
+        QStringLiteral("effectFilters"));
+    auto *asyncList = window->findChild<QListWidget *>(
+        QStringLiteral("asyncFilters"));
+
+    const auto trackFilterList = [this](QListWidget *list) {
+        if (!list || list->property("pinfxSelectionTracking").toBool())
+            return;
+        list->installEventFilter(this);
+        connect(list, &QListWidget::currentRowChanged, this,
+                [this, list](int) {
+                    activeFilterList = list;
+                    tick();
+                });
+        list->setProperty("pinfxSelectionTracking", true);
+    };
+
+    if (effectFilterList != effectList) {
+        if (effectFilterList)
+            effectFilterList->removeEventFilter(this);
+        effectFilterList = effectList;
+        trackFilterList(effectFilterList);
+    }
+    if (asyncFilterList != asyncList) {
+        if (asyncFilterList)
+            asyncFilterList->removeEventFilter(this);
+        asyncFilterList = asyncList;
+        trackFilterList(asyncFilterList);
+    }
+
+    // On first attachment, recover which list currently owns the selection.
+    // Once known, keep that list active while the user edits its properties.
+    if (!activeFilterList) {
+        QWidget *focus = QApplication::focusWidget();
+        if (effectFilterList &&
+            (effectFilterList->hasFocus() ||
+             (focus && effectFilterList->isAncestorOf(focus))))
+            activeFilterList = effectFilterList;
+        else if (asyncFilterList &&
+                 (asyncFilterList->hasFocus() ||
+                  (focus && asyncFilterList->isAncestorOf(focus))))
+            activeFilterList = asyncFilterList;
+    }
+
+    bool selected = false;
+    if (activeFilterList) {
+        auto *activeList = qobject_cast<QListWidget *>(activeFilterList.data());
+        const QListWidgetItem *item = activeList ? activeList->currentItem() : nullptr;
+        selected = item && item->text() == QString::fromUtf8(kFilterName);
+    }
+    bool selectionChanged = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        selectionChanged = filterSelected != selected;
+        filterSelected = selected;
+        if (selectionChanged && !selected) {
+            draggingCorner = -1;
+            draggingEdge = -1;
+            draggingWhole = false;
+        }
+    }
+    if (selectionChanged && !selected && displayWidget)
+        displayWidget->unsetCursor();
     if (window && !window->property("pinfxLayoutSetupDone").toBool() &&
         !window->property("pinfxLayoutSetupPending").toBool()) {
         window->setProperty("pinfxLayoutSetupPending", true);
@@ -902,7 +978,7 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         if (targetSource)
             source = obs_weak_source_get_source(targetSource);
     }
-    if (!enabled || !filter || !source || !cx || !cy) {
+    if (!enabled || !filterSelected || !filter || !source || !cx || !cy) {
         if (source)
             obs_source_release(source);
         if (filter)
@@ -1034,6 +1110,14 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 
 bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event->type() == QEvent::FocusIn) {
+        if (watched == effectFilterList)
+            activeFilterList = effectFilterList;
+        else if (watched == asyncFilterList)
+            activeFilterList = asyncFilterList;
+        if (watched == effectFilterList || watched == asyncFilterList)
+            tick();
+    }
     if (watched == displayWindow && event->type() == QEvent::PlatformSurface) {
         auto *surfaceEvent = static_cast<QPlatformSurfaceEvent *>(event);
         if (surfaceEvent->surfaceEventType() ==
@@ -1049,7 +1133,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 
     {
         std::lock_guard<std::mutex> lock(stateMutex);
-        if (!editMode)
+        if (!editMode || !filterSelected)
             return QObject::eventFilter(watched, event);
     }
 
