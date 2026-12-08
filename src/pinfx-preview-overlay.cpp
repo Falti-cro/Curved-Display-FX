@@ -31,6 +31,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <chrono>
 
 extern void pinfx_invalidate_queued_overlay_updates();
 
@@ -843,10 +844,44 @@ void PinFXPreviewOverlay::tick()
     }
 
     bool selected = false;
-    if (activeFilterList) {
-        const QListWidgetItem *item = activeFilterList->currentItem();
-        selected = item && item->text() == QString::fromUtf8(kFilterName);
+    const QListWidgetItem *activeItem =
+        activeFilterList ? activeFilterList->currentItem() : nullptr;
+    if (activeItem)
+        selected = activeItem->text() == QString::fromUtf8(kFilterName);
+
+    // Log only when the observed selection/focus state changes. The timer
+    // continues polling at 150 ms, but must not flood the OBS log.
+    static QString lastSelectionDiagnostic;
+    const QWidget *focusWidget = QApplication::focusWidget();
+    const QString effectText = effectFilterList && effectFilterList->currentItem()
+        ? effectFilterList->currentItem()->text() : QStringLiteral("<none>");
+    const QString asyncText = asyncFilterList && asyncFilterList->currentItem()
+        ? asyncFilterList->currentItem()->text() : QStringLiteral("<none>");
+    const QString diagnostic = QStringLiteral(
+        "window=%1 activeList=%2 activeItem=%3 effectRow=%4 effectItem=%5 "
+        "asyncRow=%6 asyncItem=%7 focus=%8 selected=%9 editMode=%10")
+        .arg(window ? window->windowTitle() : QStringLiteral("<none>"))
+        .arg(activeFilterList
+            ? (activeFilterList == effectFilterList ? QStringLiteral("effect")
+               : activeFilterList == asyncFilterList ? QStringLiteral("async")
+               : QStringLiteral("other"))
+            : QStringLiteral("<null>"))
+        .arg(activeItem ? activeItem->text() : QStringLiteral("<none>"))
+        .arg(effectFilterList ? effectFilterList->currentRow() : -1)
+        .arg(effectText)
+        .arg(asyncFilterList ? asyncFilterList->currentRow() : -1)
+        .arg(asyncText)
+        .arg(focusWidget
+            ? QString::fromLatin1(focusWidget->metaObject()->className())
+            : QStringLiteral("<none>"))
+        .arg(selected)
+        .arg(enabled);
+    if (diagnostic != lastSelectionDiagnostic) {
+        blog(LOG_INFO, "[3D PinFX] Filter selection state: %s",
+             qUtf8Printable(diagnostic));
+        lastSelectionDiagnostic = diagnostic;
     }
+
     bool selectionChanged = false;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
@@ -913,6 +948,8 @@ void PinFXPreviewOverlay::tick()
 
     QWidget *newWidget = display;
     if (displayWidget != newWidget) {
+        blog(LOG_INFO, "[3D PinFX] Preview widget change: old=%p new=%p display=%p",
+             displayWidget.data(), newWidget, display ? display->GetDisplay() : nullptr);
         if (displayWidget)
             displayWidget->removeEventFilter(this);
         shiftCursorTimer.stop();
@@ -975,6 +1012,15 @@ void PinFXPreviewOverlay::drawPreview(void *data, uint32_t cx, uint32_t cy)
 
 void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 {
+    // Render diagnostics are rate-limited to one line every two seconds.
+    // This captures the actual graphics callback state without per-frame spam.
+    static auto lastRenderLog = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    const bool logRenderState =
+        now - lastRenderLog >= std::chrono::seconds(2);
+    if (logRenderState)
+        lastRenderLog = now;
+
     obs_source_t *filter = nullptr;
     obs_source_t *source = nullptr;
     bool enabled = false;
@@ -989,6 +1035,12 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
             source = obs_weak_source_get_source(targetSource);
     }
     if (!enabled || !selected || !filter || !source || !cx || !cy) {
+        if (logRenderState) {
+            blog(LOG_INFO,
+                 "[3D PinFX] drawHandles skipped: editMode=%d selected=%d "
+                 "filter=%p source=%p canvas=%ux%u",
+                 enabled, selected, filter, source, cx, cy);
+        }
         if (source)
             obs_source_release(source);
         if (filter)
@@ -998,6 +1050,12 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 
     const uint32_t sourceW = obs_source_get_base_width(source);
     const uint32_t sourceH = obs_source_get_base_height(source);
+    if (logRenderState) {
+        blog(LOG_INFO,
+             "[3D PinFX] drawHandles active: canvas=%ux%u source=%ux%u "
+             "filter=%s",
+             cx, cy, sourceW, sourceH, obs_source_get_name(filter));
+    }
     if (!sourceW || !sourceH) {
         obs_source_release(source);
         obs_source_release(filter);
@@ -1013,6 +1071,8 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     const Rect r = insetImageRect(canvas, kPreviewFrameThickness);
     double homography[8];
     if (!solveHomography(corners, homography)) {
+        if (logRenderState)
+            blog(LOG_WARNING, "[3D PinFX] drawHandles: solveHomography failed");
         obs_source_release(source);
         obs_source_release(filter);
         return;
@@ -1034,6 +1094,14 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     for (int i=0;i<4;++i)
         points[i] = {r.x + imageCorners[i].x*r.w,
                      r.y + imageCorners[i].y*r.h};
+    if (logRenderState) {
+        blog(LOG_INFO,
+             "[3D PinFX] handle coordinates: TL=(%.1f,%.1f) TR=(%.1f,%.1f) "
+             "BR=(%.1f,%.1f) BL=(%.1f,%.1f) rect=(%.1f,%.1f %.1fx%.1f)",
+             points[0].x, points[0].y, points[1].x, points[1].y,
+             points[2].x, points[2].y, points[3].x, points[3].y,
+             r.x, r.y, r.w, r.h);
+    }
 
     gs_viewport_push();
     gs_projection_push();
@@ -1046,6 +1114,9 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
     gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
     gs_eparam_t *colorParam = solid
         ? gs_effect_get_param_by_name(solid, "color") : nullptr;
+    if (logRenderState)
+        blog(LOG_INFO, "[3D PinFX] solid effect=%p color parameter=%p",
+             solid, colorParam);
     if (solid && colorParam) {
         struct vec4 color;
 
