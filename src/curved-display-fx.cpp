@@ -65,8 +65,23 @@ bool capture_preview_contour(obs_source_t *filter) {
     for(QWidget *w:mainWindow->findChildren<QWidget*>())
         if(QString::fromLatin1(w->metaObject()->className())=="OBSQTDisplay"&&w->isVisible()){preview=w;break;}
     if(!preview) {blog(LOG_WARNING,"[curved-display-fx] Could not locate the main OBS preview display");return false;}
-    QPixmap snapshot=preview->grab();
-    if(snapshot.isNull()) {blog(LOG_WARNING,"[curved-display-fx] Could not capture the OBS preview");return false;}
+    // OBSQTDisplay is a native OpenGL-backed child widget. QWidget::grab()
+    // can return only its Qt backing surface (black/garbled) rather than the
+    // composited OpenGL preview. Capture the OBS main window from the screen
+    // compositor, then crop the preview display's on-screen rectangle.
+    QScreen *screen=preview->screen();
+    if(!screen) {blog(LOG_WARNING,"[curved-display-fx] OBS preview has no associated screen");return false;}
+    const QPoint previewOrigin=preview->mapTo(mainWindow,QPoint(0,0));
+    const qreal dpr=screen->devicePixelRatio();
+    const QRect crop(qRound(previewOrigin.x()*dpr),qRound(previewOrigin.y()*dpr),
+                     qRound(preview->width()*dpr),qRound(preview->height()*dpr));
+    QPixmap windowShot=screen->grabWindow(mainWindow->winId());
+    if(windowShot.isNull()) {blog(LOG_WARNING,"[curved-display-fx] Screen compositor could not capture OBS main window");return false;}
+    QPixmap snapshot=windowShot.copy(crop);
+    if(snapshot.isNull()||snapshot.width()<2||snapshot.height()<2) {
+        blog(LOG_WARNING,"[curved-display-fx] Could not crop OBS preview from captured main window");
+        return false;
+    }
     QDialog dialog(mainWindow);
     dialog.setWindowTitle("Curved Display FX - Capture Target Contour");
     dialog.resize(qMin(1200,mainWindow->width()),qMin(800,mainWindow->height()));
