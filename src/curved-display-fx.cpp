@@ -5,6 +5,7 @@
 #include "curved-surface-geometry.hpp"
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 OBS_DECLARE_MODULE()
 #ifndef PLUGIN_BUILD_VERSION
@@ -17,13 +18,25 @@ struct CurvedDisplayFilter {
     gs_texrender_t *capture=nullptr, *aa=nullptr;
     enum gs_color_space space=GS_CS_SRGB;
     bool processed=false;
-    float curvature=55.0f, arcAngle=120.0f, horizontalScale=100.0f;
+    float horizontalScale=100.0f;
+    curved_display::geometry::Surface surface=curved_display::geometry::flat_rectangle();
 };
 const char *filter_name(void*) { return "Curved Display FX"; }
 void load(CurvedDisplayFilter *c, obs_data_t *s) {
-    c->curvature=(float)obs_data_get_double(s,"curvature");
-    c->arcAngle=(float)obs_data_get_double(s,"arc_angle");
+    using namespace curved_display::geometry;
     c->horizontalScale=(float)obs_data_get_double(s,"horizontal_scale");
+    Surface surface=flat_rectangle();
+    CubicBezier *curves[]={&surface.top,&surface.right,&surface.bottom,&surface.left};
+    const char *names[]={"top","right","bottom","left"};
+    for(size_t i=0;i<4;++i) {
+        const auto read=[&](const char *axis) {
+            const std::string key=std::string(names[i])+axis;
+            return obs_data_get_double(s,key.c_str());
+        };
+        curves[i]->p1={read("_p1_x"),read("_p1_y")};
+        curves[i]->p2={read("_p2_x"),read("_p2_y")};
+    }
+    c->surface=surface;
 }
 void *create(obs_data_t *s, obs_source_t *source) {
     auto *c=new CurvedDisplayFilter; c->source=source; load(c,s); return c;
@@ -36,15 +49,35 @@ void destroy(void *data) {
 void update(void *data,obs_data_t *s){load((CurvedDisplayFilter*)data,s);}
 obs_properties_t *properties(void*) {
     auto *p=obs_properties_create();
-    obs_properties_add_float_slider(p,"curvature","Curvature",0,100,1);
-    obs_properties_add_float_slider(p,"arc_angle","Arc Angle (°)",20,170,1);
     obs_properties_add_float_slider(p,"horizontal_scale","Horizontal Scale (%)",50,150,1);
+    const char *names[]={"top","right","bottom","left"};
+    const char *labels[]={"Top boundary","Right boundary","Bottom boundary","Left boundary"};
+    const char *axes[]={"_p1_x","_p1_y","_p2_x","_p2_y"};
+    const char *axisLabels[]={"Control 1 X","Control 1 Y","Control 2 X","Control 2 Y"};
+    for(size_t i=0;i<4;++i) {
+        obs_properties_t *group=obs_properties_create();
+        for(size_t j=0;j<4;++j) {
+            const std::string key=std::string(names[i])+axes[j];
+            obs_properties_add_float_slider(group,key.c_str(),axisLabels[j],-1.0,2.0,0.005);
+        }
+        obs_properties_add_group(p,names[i],labels[i],OBS_GROUP_NORMAL,group);
+    }
     return p;
 }
 void defaults(obs_data_t *s) {
-    obs_data_set_default_double(s,"curvature",55);
-    obs_data_set_default_double(s,"arc_angle",120);
+    using namespace curved_display::geometry;
     obs_data_set_default_double(s,"horizontal_scale",100);
+    const Surface surface=flat_rectangle();
+    const CubicBezier *curves[]={&surface.top,&surface.right,&surface.bottom,&surface.left};
+    const char *names[]={"top","right","bottom","left"};
+    const char *axes[]={"_p1_x","_p1_y","_p2_x","_p2_y"};
+    for(size_t i=0;i<4;++i) {
+        const double values[]={curves[i]->p1.x,curves[i]->p1.y,curves[i]->p2.x,curves[i]->p2.y};
+        for(size_t j=0;j<4;++j) {
+            const std::string key=std::string(names[i])+axes[j];
+            obs_data_set_default_double(s,key.c_str(),values[j]);
+        }
+    }
 }
 const char *technique(enum gs_color_space current,enum gs_color_space source,float *m) {
     *m=1.0f;
@@ -60,25 +93,9 @@ const char *technique(enum gs_color_space current,enum gs_color_space source,flo
     return "Draw";
 }
 curved_display::geometry::Surface make_surface(const CurvedDisplayFilter *c,uint32_t w,uint32_t h) {
-    using namespace curved_display::geometry;
-    Surface surface=flat_rectangle();
-    const double strength=std::clamp((double)c->curvature/100.0,0.0,1.0);
-    const double halfAngle=std::clamp((double)c->arcAngle,1.0,170.0)*0.008726646259971648;
-    // Circular-arc sagitta, expressed in source-height units. Curvature
-    // controls how much of that geometric bend is applied.
-    const double sagittaX=0.5*std::tan(halfAngle*0.5)*strength;
-    const double aspect=(h>0)?(double)w/(double)h:1.0;
-    const double sagittaY=std::clamp(sagittaX*aspect,0.0,0.28);
-    const double handle=4.0*sagittaY/3.0;
-
-    // The top edge bows down and the bottom edge bows up, matching the
-    // concave display profile. Side boundaries remain independently defined
-    // and can be extended to user-controlled curves later.
-    surface.top.p1.y=handle;
-    surface.top.p2.y=handle;
-    surface.bottom.p1.y=1.0-handle;
-    surface.bottom.p2.y=1.0-handle;
-    return surface;
+    UNUSED_PARAMETER(w);
+    UNUSED_PARAMETER(h);
+    return c->surface;
 }
 void vertex(CurvedDisplayFilter *c,const curved_display::geometry::Surface &surface,
             double u,double v,uint32_t w,uint32_t h) {
