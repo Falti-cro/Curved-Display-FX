@@ -71,13 +71,18 @@ bool capture_preview_contour(obs_source_t *filter) {
     // compositor, then crop the preview display's on-screen rectangle.
     QScreen *screen=preview->screen();
     if(!screen) {blog(LOG_WARNING,"[curved-display-fx] OBS preview has no associated screen");return false;}
-    const QPoint previewOrigin=preview->mapTo(mainWindow,QPoint(0,0));
+    // Capture the desktop rather than the OBS top-level window. OBS' preview
+    // is rendered through a native OpenGL child surface which may be omitted
+    // when the top-level window alone is grabbed.
+    const QPoint previewGlobal=preview->mapToGlobal(QPoint(0,0));
+    const QPoint screenOrigin=screen->geometry().topLeft();
     const qreal dpr=screen->devicePixelRatio();
-    const QRect crop(qRound(previewOrigin.x()*dpr),qRound(previewOrigin.y()*dpr),
+    const QRect crop(qRound((previewGlobal.x()-screenOrigin.x())*dpr),
+                     qRound((previewGlobal.y()-screenOrigin.y())*dpr),
                      qRound(preview->width()*dpr),qRound(preview->height()*dpr));
-    QPixmap windowShot=screen->grabWindow(mainWindow->winId());
-    if(windowShot.isNull()) {blog(LOG_WARNING,"[curved-display-fx] Screen compositor could not capture OBS main window");return false;}
-    QPixmap snapshot=windowShot.copy(crop);
+    QPixmap desktopShot=screen->grabWindow(0);
+    if(desktopShot.isNull()) {blog(LOG_WARNING,"[curved-display-fx] Screen compositor could not capture desktop");return false;}
+    QPixmap snapshot=desktopShot.copy(crop);
     if(snapshot.isNull()||snapshot.width()<2||snapshot.height()<2) {
         blog(LOG_WARNING,"[curved-display-fx] Could not crop OBS preview from captured main window");
         return false;
