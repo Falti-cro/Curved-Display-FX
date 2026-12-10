@@ -2,6 +2,7 @@
 #include <obs.h>
 #include <obs-source.h>
 #include <obs-properties.h>
+#include "curved-surface-geometry.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -58,28 +59,40 @@ const char *technique(enum gs_color_space current,enum gs_color_space source,flo
     }
     return "Draw";
 }
-void vertex(CurvedDisplayFilter *c,double u,double v,uint32_t w,uint32_t h) {
+curved_display::geometry::Surface make_surface(const CurvedDisplayFilter *c,uint32_t w,uint32_t h) {
+    using namespace curved_display::geometry;
+    Surface surface=flat_rectangle();
     const double strength=std::clamp((double)c->curvature/100.0,0.0,1.0);
-    const double angle=std::clamp((double)c->arcAngle,1.0,170.0)*0.017453292519943295;
-    const double theta=(u-0.5)*angle;
-    const double curved=0.5+0.5*std::sin(theta)/std::max(std::sin(angle*0.5),1e-6);
-    const double shaped=u+(curved-u)*strength;
+    const double halfAngle=std::clamp((double)c->arcAngle,1.0,170.0)*0.008726646259971648;
+    // Circular-arc sagitta, expressed in source-height units. Curvature
+    // controls how much of that geometric bend is applied.
+    const double sagittaX=0.5*std::tan(halfAngle*0.5)*strength;
+    const double aspect=(h>0)?(double)w/(double)h:1.0;
+    const double sagittaY=std::clamp(sagittaX*aspect,0.0,0.28);
+    const double handle=4.0*sagittaY/3.0;
+
+    // The top edge bows down and the bottom edge bows up, matching the
+    // concave display profile. Side boundaries remain independently defined
+    // and can be extended to user-controlled curves later.
+    surface.top.p1.y=handle;
+    surface.top.p2.y=handle;
+    surface.bottom.p1.y=1.0-handle;
+    surface.bottom.p2.y=1.0-handle;
+    return surface;
+}
+void vertex(CurvedDisplayFilter *c,const curved_display::geometry::Surface &surface,
+            double u,double v,uint32_t w,uint32_t h) {
+    using namespace curved_display::geometry;
+    Vec2 p{};
+    if(!evaluate(surface,u,v,p)) p={u,v};
     const double scale=std::clamp((double)c->horizontalScale/100.0,0.5,1.5);
-    const double x=0.5+(shaped-0.5)*scale;
-    gs_color(0xFFFFFFFF); gs_texcoord((float)u,(float)v,0);
-    gs_vertex2f((float)(x*w),(float)(v*h));
+    const double x=0.5+(p.x-0.5)*scale;
+    gs_color(0xFFFFFFFF);
+    gs_texcoord((float)u,(float)v,0);
+    gs_vertex2f((float)(x*w),(float)(p.y*h));
 }
 void mesh(CurvedDisplayFilter *c,uint32_t w,uint32_t h,const char *tech) {
-    constexpr int nx=96,ny=8;
-    gs_effect_t *e=obs_get_base_effect(OBS_EFFECT_DEFAULT);
-    for(int y=0;y<ny;y++)for(int x=0;x<nx;x++){
-        double u0=(double)x/nx,u1=(double)(x+1)/nx,v0=(double)y/ny,v1=(double)(y+1)/ny;
-        gs_render_start(true);
-        vertex(c,u0,v0,w,h);vertex(c,u1,v0,w,h);vertex(c,u1,v1,w,h);
-        vertex(c,u0,v0,w,h);vertex(c,u1,v1,w,h);vertex(c,u0,v1,w,h);
-        gs_render_stop(GS_TRIS);
-    }
-    UNUSED_PARAMETER(e); UNUSED_PARAMETER(tech);
+    UNUSED_PARAMETER(c); UNUSED_PARAMETER(w); UNUSED_PARAMETER(h); UNUSED_PARAMETER(tech);
 }
 void draw(CurvedDisplayFilter *c,uint32_t w,uint32_t h) {
     gs_texture_t *src=gs_texrender_get_texture(c->capture); if(!src)return;
@@ -95,12 +108,14 @@ void draw(CurvedDisplayFilter *c,uint32_t w,uint32_t h) {
         struct vec4 clear;vec4_zero(&clear);gs_clear(GS_CLEAR_COLOR,&clear,0,0);
         bool prev=gs_framebuffer_srgb_enabled();gs_enable_framebuffer_srgb(true);
         gs_blend_state_push();gs_blend_function_separate(GS_BLEND_ONE,GS_BLEND_INVSRCALPHA,GS_BLEND_ONE,GS_BLEND_INVSRCALPHA);
-        while(gs_effect_loop(e,tech)){gs_render_start(true);constexpr int nx=96,ny=8;for(int y=0;y<ny;y++)for(int x=0;x<nx;x++){double u0=(double)x/nx,u1=(double)(x+1)/nx,v0=(double)y/ny,v1=(double)(y+1)/ny;vertex(c,u0,v0,aw,ah);vertex(c,u1,v0,aw,ah);vertex(c,u1,v1,aw,ah);vertex(c,u0,v0,aw,ah);vertex(c,u1,v1,aw,ah);vertex(c,u0,v1,aw,ah);}gs_render_stop(GS_TRIS);}
+        const auto surface=make_surface(c,w,h);
+        while(gs_effect_loop(e,tech)){gs_render_start(true);constexpr int nx=96,ny=32;for(int y=0;y<ny;y++)for(int x=0;x<nx;x++){double u0=(double)x/nx,u1=(double)(x+1)/nx,v0=(double)y/ny,v1=(double)(y+1)/ny;vertex(c,surface,u0,v0,aw,ah);vertex(c,surface,u1,v0,aw,ah);vertex(c,surface,u1,v1,aw,ah);vertex(c,surface,u0,v0,aw,ah);vertex(c,surface,u1,v1,aw,ah);vertex(c,surface,u0,v1,aw,ah);}gs_render_stop(GS_TRIS);}
         gs_blend_state_pop();gs_matrix_pop();gs_projection_pop();gs_viewport_pop();gs_texrender_end(c->aa);gs_enable_framebuffer_srgb(prev);
         auto *tex=gs_texrender_get_texture(c->aa);if(tex){gs_effect_set_texture_srgb(image,tex);gs_effect_set_float(gs_effect_get_param_by_name(e,"multiplier"),1.0f);gs_sampler_info si{};si.filter=GS_FILTER_LINEAR;si.address_u=GS_ADDRESS_CLAMP;si.address_v=GS_ADDRESS_CLAMP;auto *sampler=gs_samplerstate_create(&si);if(sampler)gs_effect_set_next_sampler(image,sampler);bool old=gs_framebuffer_srgb_enabled();gs_enable_framebuffer_srgb(true);while(gs_effect_loop(e,"Draw"))gs_draw_sprite(tex,0,w,h);if(sampler)gs_samplerstate_destroy(sampler);gs_enable_framebuffer_srgb(old);return;}
     }
     gs_effect_set_texture_srgb(image,src);gs_effect_set_float(gs_effect_get_param_by_name(e,"multiplier"),mult);
-    while(gs_effect_loop(e,tech)){gs_render_start(true);constexpr int nx=96,ny=8;for(int y=0;y<ny;y++)for(int x=0;x<nx;x++){double u0=(double)x/nx,u1=(double)(x+1)/nx,v0=(double)y/ny,v1=(double)(y+1)/ny;vertex(c,u0,v0,w,h);vertex(c,u1,v0,w,h);vertex(c,u1,v1,w,h);vertex(c,u0,v0,w,h);vertex(c,u1,v1,w,h);vertex(c,u0,v1,w,h);}gs_render_stop(GS_TRIS);}
+    const auto surface=make_surface(c,w,h);
+    while(gs_effect_loop(e,tech)){gs_render_start(true);constexpr int nx=96,ny=32;for(int y=0;y<ny;y++)for(int x=0;x<nx;x++){double u0=(double)x/nx,u1=(double)(x+1)/nx,v0=(double)y/ny,v1=(double)(y+1)/ny;vertex(c,surface,u0,v0,w,h);vertex(c,surface,u1,v0,w,h);vertex(c,surface,u1,v1,w,h);vertex(c,surface,u0,v0,w,h);vertex(c,surface,u1,v1,w,h);vertex(c,surface,u0,v1,w,h);}gs_render_stop(GS_TRIS);}
 }
 void video_render(void *data,gs_effect_t *effect) {
     UNUSED_PARAMETER(effect);auto *c=(CurvedDisplayFilter*)data;
