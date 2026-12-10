@@ -30,10 +30,16 @@ static void asymmetric_surface_test(){
 static void invalid_join_test(){
  auto s=flat_rectangle(); s.right.p0.x+=0.1; assert(!valid(s)); Vec2 p; assert(!evaluate(s,0.5,0.5,p));
 }
-static void contour_triangulation_test(){\n std::vector<Vec2> convex{{0,0},{1,0},{1,1},{0,1}};std::vector<unsigned> idx;assert(triangulate(convex,idx));assert(idx.size()==6);\n std::vector<Vec2> concave{{0,0},{1,0},{1,1},{0.5,0.4},{0,1}};assert(triangulate(concave,idx));assert(idx.size()==9);\n std::vector<Vec2> invalid{{0,0},{1,1},{0,1},{1,0}};assert(!triangulate(invalid,idx));\n}\nstatic void non_finite_handle_test(){
+static void contour_triangulation_test(){
+ std::vector<Vec2> convex{{0,0},{1,0},{1,1},{0,1}};std::vector<unsigned> idx;assert(triangulate(convex,idx));assert(idx.size()==6);
+ std::vector<Vec2> concave{{0,0},{1,0},{1,1},{0.5,0.4},{0,1}};assert(triangulate(concave,idx));assert(idx.size()==9);
+ std::vector<Vec2> invalid{{0,0},{1,1},{0,1},{1,0}};assert(!triangulate(invalid,idx));
+}
+static void non_finite_handle_test(){
  auto s=flat_rectangle(); s.top.p1.x=std::numeric_limits<double>::quiet_NaN(); assert(!valid(s));
 }
 int main(){
  flat_rectangle_test(); exact_boundary_test(); asymmetric_surface_test(); invalid_join_test(); contour_triangulation_test(); non_finite_handle_test();
- std::cout << "Curved surface geometry tests passed.\n"; return 0;
+ std::cout << "Curved surface geometry tests passed.
+"; return 0;
 }
