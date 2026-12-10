@@ -112,11 +112,43 @@ void video_render(void *data,gs_effect_t *effect) {
     auto space=obs_source_get_color_space(target,OBS_COUNTOF(spaces),spaces);auto fmt=gs_get_format_from_space(space);
     if(!c->capture||gs_texrender_get_format(c->capture)!=fmt){if(c->capture)gs_texrender_destroy(c->capture);c->capture=gs_texrender_create(fmt,GS_ZS_NONE);}else gs_texrender_reset(c->capture);
     if(c->capture&&gs_texrender_begin_with_color_space(c->capture,w,h,space)){
-        gs_viewport_push();gs_matrix_push();gs_blend_state_push();gs_reset_blend_state();gs_enable_blending(false);gs_blend_function(GS_BLEND_ONE,GS_BLEND_ZERO);
-        struct vec4 clear;vec4_zero(&clear);gs_clear(GS_CLEAR_COLOR,&clear,0,0);gs_ortho(-1,1,-1,1,-(float)(1<<22),(float)(1<<22));
-        uint32_t flags=obs_source_get_output_flags(target);bool custom=(flags&OBS_SOURCE_CUSTOM_DRAW)!=0,async=(flags&OBS_SOURCE_ASYNC)!=0;
-        if(target==parent&&!custom&&!async)obs_source_default_render(target);else obs_source_video_render(target);
-        gs_blend_state_pop();gs_matrix_pop();gs_viewport_pop();gs_texrender_end(c->capture);c->space=space;c->processed=true;
+        // Keep the source-capture setup identical to the proven 3D PinFX path.
+        // OBS sources render in their own pixel coordinate system; the matrix
+        // below maps those source pixels into this capture texture.
+        gs_viewport_push();
+        gs_matrix_push();
+        gs_blend_state_push();
+        gs_reset_blend_state();
+        gs_enable_blending(false);
+        gs_blend_function(GS_BLEND_ONE,GS_BLEND_ZERO);
+
+        const float fw=(float)w;
+        const float fh=(float)h;
+        struct vec4 clear;
+        vec4_zero(&clear);
+        gs_clear(GS_CLEAR_COLOR,&clear,0.0f,0);
+        gs_ortho(-1.0f,1.0f,-1.0f,1.0f,
+                 -(float)(1<<22),(float)(1<<22));
+
+        // Exact identity transform used by 3D PinFX before it applies its
+        // homography. Curved Display FX replaces only the later mapping.
+        gs_matrix_translate3f(-1.0f,-1.0f,0.0f);
+        gs_matrix_scale3f(2.0f/fw,2.0f/fh,1.0f);
+
+        const uint32_t flags=obs_source_get_output_flags(target);
+        const bool custom=(flags&OBS_SOURCE_CUSTOM_DRAW)!=0;
+        const bool async=(flags&OBS_SOURCE_ASYNC)!=0;
+        if(target==parent&&!custom&&!async)
+            obs_source_default_render(target);
+        else
+            obs_source_video_render(target);
+
+        gs_blend_state_pop();
+        gs_matrix_pop();
+        gs_viewport_pop();
+        gs_texrender_end(c->capture);
+        c->space=space;
+        c->processed=true;
     }
     draw(c,w,h);
 }
