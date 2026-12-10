@@ -57,6 +57,8 @@ jobs:
           cmake -S . -B build-plugin -A x64 -DOBS_SDK_ROOT="$sdk" -DPLUGIN_BUILD_VERSION="${{ env.PLUGIN_BUILD_VERSION }}"
       - name: Build Curved Display FX
         run: cmake --build build-plugin --config Release
+      - name: Test curved surface geometry
+        run: ctest --test-dir build-plugin -C Release --output-on-failure
       - name: Stage plugin package
         shell: pwsh
         run: |
