@@ -50,9 +50,11 @@ void destroy(void *data) {
     delete c;
 }
 void update(void *data,obs_data_t *s){load((CurvedDisplayFilter*)data,s);}
-bool start_capture(obs_properties_t*,obs_property_t*,void *data){auto *c=(CurvedDisplayFilter*)data;if(!c||!c->source)return false;obs_data_t *s=obs_source_get_settings(c->source);obs_data_set_int(s,"contour_count",0);obs_data_set_bool(s,"capture_contour",true);obs_source_update(c->source,s);obs_data_release(s);return true;}\nobs_properties_t *properties(void *data) {
+bool start_capture(obs_properties_t*,obs_property_t*,void *data){auto *c=(CurvedDisplayFilter*)data;if(!c||!c->source)return false;obs_data_t *s=obs_source_get_settings(c->source);obs_data_set_int(s,"contour_count",0);obs_data_set_bool(s,"capture_contour",true);obs_source_update(c->source,s);obs_data_release(s);return true;}
+obs_properties_t *properties(void *data) {
     auto *p=obs_properties_create();
-    obs_properties_add_button2(p,"capture_target","Capture Target Contour (left-click points, right-click finish)",start_capture,data);\n    obs_properties_add_float_slider(p,"horizontal_scale","Horizontal Scale (%)",50,150,1);
+    obs_properties_add_button2(p,"capture_target","Capture Target Contour (left-click points, right-click finish)",start_capture,data);
+    obs_properties_add_float_slider(p,"horizontal_scale","Horizontal Scale (%)",50,150,1);
     const char *names[]={"top","right","bottom","left"};
     const char *labels[]={"Top boundary","Right boundary","Bottom boundary","Left boundary"};
     const char *axes[]={"_p1_x","_p1_y","_p2_x","_p2_y"};
@@ -69,7 +71,9 @@ bool start_capture(obs_properties_t*,obs_property_t*,void *data){auto *c=(Curved
 }
 void defaults(obs_data_t *s) {
     using namespace curved_display::geometry;
-    obs_data_set_default_double(s,"horizontal_scale",100);\n    obs_data_set_default_int(s,"contour_count",0);\n    obs_data_set_default_bool(s,"capture_contour",false);
+    obs_data_set_default_double(s,"horizontal_scale",100);
+    obs_data_set_default_int(s,"contour_count",0);
+    obs_data_set_default_bool(s,"capture_contour",false);
     const Surface surface=flat_rectangle();
     const CubicBezier *curves[]={&surface.top,&surface.right,&surface.bottom,&surface.left};
     const char *names[]={"top","right","bottom","left"};
