@@ -40,6 +40,5 @@ static void non_finite_handle_test(){
 }
 int main(){
  flat_rectangle_test(); exact_boundary_test(); asymmetric_surface_test(); invalid_join_test(); contour_triangulation_test(); non_finite_handle_test();
- std::cout << "Curved surface geometry tests passed.
-"; return 0;
+ std::cout << "Curved surface geometry tests passed.\n"; return 0;
 }
