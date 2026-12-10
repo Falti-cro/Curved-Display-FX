@@ -2,10 +2,24 @@
 #include <obs.h>
 #include <obs-source.h>
 #include <obs-properties.h>
+#include <obs-frontend-api.h>
+#include <QApplication>
+#include <QDialog>
+#include <QWidget>
+#include <QPainter>
+#include <QMouseEvent>
+#include <QVBoxLayout>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QScreen>
+#include <QGuiApplication>
+#include <QPointer>
 #include "curved-surface-geometry.hpp"
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
+#include <QPointF>
 
 OBS_DECLARE_MODULE()
 #ifndef PLUGIN_BUILD_VERSION
@@ -13,6 +27,70 @@ OBS_DECLARE_MODULE()
 #endif
 
 namespace {
+class ContourCanvas final : public QWidget {
+public:
+    explicit ContourCanvas(const QPixmap &pix, QWidget *parent=nullptr):QWidget(parent),snapshot(pix) { setMinimumSize(640,360); setMouseTracking(true); }
+    std::vector<QPointF> points;
+    bool finished=false;
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this); p.fillRect(rect(),Qt::black);
+        QSize fitted=snapshot.size(); fitted.scale(size(),Qt::KeepAspectRatio);
+        QRect target(QPoint((width()-fitted.width())/2,(height()-fitted.height())/2),fitted);
+        p.drawPixmap(target,snapshot);
+        p.setRenderHint(QPainter::Antialiasing,true);
+        QPen pen(QColor(255,205,0),2); p.setPen(pen); p.setBrush(QColor(255,205,0));
+        for(size_t i=0;i<points.size();++i) {
+            QPointF q(target.left()+points[i].x()*target.width(),target.top()+points[i].y()*target.height());
+            if(i) p.drawLine(QPointF(target.left()+points[i-1].x()*target.width(),target.top()+points[i-1].y()*target.height()),q);
+            p.drawEllipse(q,5,5);
+        }
+        if(finished&&points.size()>2) p.drawLine(QPointF(target.left()+points.back().x()*target.width(),target.top()+points.back().y()*target.height()),QPointF(target.left()+points.front().x()*target.width(),target.top()+points.front().y()*target.height()));
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        QSize fitted=snapshot.size(); fitted.scale(size(),Qt::KeepAspectRatio);
+        QRect target(QPoint((width()-fitted.width())/2,(height()-fitted.height())/2),fitted);
+        if(e->button()==Qt::RightButton){finished=true;emit update();return;}
+        if(e->button()==Qt::LeftButton&&target.contains(e->position().toPoint())&&points.size()<128){
+            points.emplace_back((e->position().x()-target.left())/target.width(),(e->position().y()-target.top())/target.height()); update();
+        }
+    }
+private:
+    QPixmap snapshot;
+};
+bool capture_preview_contour(obs_source_t *filter) {
+    QWidget *mainWindow=static_cast<QWidget*>(obs_frontend_get_main_window());
+    if(!mainWindow) return false;
+    QWidget *preview=nullptr;
+    for(QWidget *w:mainWindow->findChildren<QWidget*>())
+        if(QString::fromLatin1(w->metaObject()->className())=="OBSQTDisplay"&&w->isVisible()){preview=w;break;}
+    if(!preview) {blog(LOG_WARNING,"[curved-display-fx] Could not locate the main OBS preview display");return false;}
+    QPixmap snapshot=preview->grab();
+    if(snapshot.isNull()) {blog(LOG_WARNING,"[curved-display-fx] Could not capture the OBS preview");return false;}
+    QDialog dialog(mainWindow);
+    dialog.setWindowTitle("Curved Display FX - Capture Target Contour");
+    dialog.resize(qMin(1200,mainWindow->width()),qMin(800,mainWindow->height()));
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *canvas=new ContourCanvas(snapshot,&dialog);
+    layout->addWidget(canvas,1);
+    auto *hint=new QLabel("Left-click to add contour points. Right-click to finish, then press Apply.",&dialog);
+    layout->addWidget(hint);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+    layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted||canvas->points.size()<3) return false;
+    obs_data_t *s=obs_source_get_settings(filter);
+    obs_data_set_int(s,"contour_count",(long long)canvas->points.size());
+    for(size_t i=0;i<canvas->points.size();++i) {
+        const std::string x="contour_"+std::to_string(i)+"_x",y="contour_"+std::to_string(i)+"_y";
+        obs_data_set_double(s,x.c_str(),canvas->points[i].x());
+        obs_data_set_double(s,y.c_str(),canvas->points[i].y());
+    }
+    obs_source_update(filter,s); obs_data_release(s);
+    blog(LOG_INFO,"[curved-display-fx] Captured %zu contour points from OBS preview snapshot",canvas->points.size());
+    return true;
+}
 struct CurvedDisplayFilter {
     obs_source_t *source=nullptr;
     gs_texrender_t *capture=nullptr, *aa=nullptr;
@@ -47,7 +125,7 @@ void destroy(void *data) {
     delete c;
 }
 void update(void *data,obs_data_t *s){load((CurvedDisplayFilter*)data,s);}
-bool start_capture(obs_properties_t*,obs_property_t*,void *data){auto *c=(CurvedDisplayFilter*)data;if(!c||!c->source)return false;obs_data_t *s=obs_source_get_settings(c->source);obs_data_set_int(s,"contour_count",0);obs_data_set_bool(s,"capture_contour",true);obs_source_update(c->source,s);obs_data_release(s);return true;}
+bool start_capture(obs_properties_t*,obs_property_t*,void *data){auto *c=(CurvedDisplayFilter*)data;if(!c||!c->source)return false;return capture_preview_contour(c->source);}
 obs_properties_t *properties(void *data) {
     auto *p=obs_properties_create();
     obs_properties_add_button2(p,"capture_target","Capture Target Contour (left-click points, right-click finish)",start_capture,data);
