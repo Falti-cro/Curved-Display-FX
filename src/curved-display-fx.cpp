@@ -3,7 +3,6 @@
 #include <obs-source.h>
 #include <obs-properties.h>
 #include "curved-surface-geometry.hpp"
-#include "curved-display-overlay.hpp"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -21,7 +20,6 @@ struct CurvedDisplayFilter {
     bool processed=false;
     float horizontalScale=100.0f;
     curved_display::geometry::Surface surface=curved_display::geometry::flat_rectangle();
-    CurvedDisplayOverlay *overlay=nullptr;
 };
 const char *filter_name(void*) { return "Curved Display FX"; }
 void load(CurvedDisplayFilter *c, obs_data_t *s) {
@@ -41,11 +39,10 @@ void load(CurvedDisplayFilter *c, obs_data_t *s) {
     c->surface=surface;
 }
 void *create(obs_data_t *s, obs_source_t *source) {
-    auto *c=new CurvedDisplayFilter; c->source=source; load(c,s); c->overlay=new CurvedDisplayOverlay(source); return c;
+    auto *c=new CurvedDisplayFilter; c->source=source; load(c,s); return c;
 }
 void destroy(void *data) {
     auto *c=(CurvedDisplayFilter*)data;
-    delete c->overlay;
     if(c->capture||c->aa){obs_enter_graphics();if(c->capture)gs_texrender_destroy(c->capture);if(c->aa)gs_texrender_destroy(c->aa);obs_leave_graphics();}
     delete c;
 }
