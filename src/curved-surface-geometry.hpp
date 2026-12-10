@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <vector>
 namespace curved_display::geometry {
 struct Vec2 { double x=0.0, y=0.0; };
 inline Vec2 operator+(Vec2 a, Vec2 b){return {a.x+b.x,a.y+b.y};}
@@ -41,5 +42,30 @@ inline bool evaluate(const Surface &s,double u,double v,Vec2 &out){
                     +s.bottom.p0*((1-u)*v)+s.bottom.p3*(u*v);
  out=horizontal+vertical-bilinear;
  return finite(out);
+}
+
+inline double polygon_area(const std::vector<Vec2> &p){
+ double a=0;for(size_t i=0;i<p.size();++i){const auto &q=p[i],&r=p[(i+1)%p.size()];a+=q.x*r.y-r.x*q.y;}return a*0.5;
+}
+inline double cross(Vec2 a,Vec2 b,Vec2 c){return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);}
+inline bool inside_triangle(Vec2 p,Vec2 a,Vec2 b,Vec2 c,double sign){
+ const double e=1e-10;return sign*cross(a,b,p)>=-e&&sign*cross(b,c,p)>=-e&&sign*cross(c,a,p)>=-e;
+}
+// Ear clipping preserves the traced contour, including concave boundaries.
+inline bool triangulate(const std::vector<Vec2> &p,std::vector<unsigned> &indices){
+ indices.clear();if(p.size()<3||p.size()>128)return false;
+ const double area=polygon_area(p);if(std::abs(area)<1e-9)return false;const double sign=area>0?1.0:-1.0;
+ std::vector<unsigned> ring(p.size());for(unsigned i=0;i<ring.size();++i)ring[i]=i;
+ size_t guard=0;while(ring.size()>3&&guard++<p.size()*p.size()){
+  bool cut=false;
+  for(size_t i=0;i<ring.size();++i){unsigned ia=ring[(i+ring.size()-1)%ring.size()],ib=ring[i],ic=ring[(i+1)%ring.size()];
+   if(sign*cross(p[ia],p[ib],p[ic])<=1e-10)continue;
+   bool contains=false;for(unsigned q:ring){if(q==ia||q==ib||q==ic)continue;if(inside_triangle(p[q],p[ia],p[ib],p[ic],sign)){contains=true;break;}}
+   if(contains)continue;indices.insert(indices.end(),{ia,ib,ic});ring.erase(ring.begin()+i);cut=true;break;
+  }
+  if(!cut)return false;
+ }
+ if(ring.size()==3)indices.insert(indices.end(),ring.begin(),ring.end());
+ return indices.size()==(p.size()-2)*3;
 }
 } // namespace curved_display::geometry
