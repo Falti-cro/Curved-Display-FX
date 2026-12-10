@@ -1,6 +1,10 @@
 #include "curved-display-overlay.hpp"
 #include <QApplication>
 #include <QMouseEvent>
+#include <QPlatformSurfaceEvent>
+#include <qt-display.hpp>
+#include <graphics/vec2.h>
+#include <string>
 #include <QCoreApplication>
 #include <algorithm>
 #include <cmath>
