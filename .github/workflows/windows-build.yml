@@ -1,24 +1,20 @@
-name: OBS 28.1.2 - Windows x64 - 3D PinFX
-run-name: "3D PinFX ${{ github.event_name }} - ${{ github.event.head_commit.message || github.event.pull_request.title || github.ref_name }} - #${{ github.run_number }}"
-
+name: Curved Display FX - Windows x64
+run-name: "Curved Display FX ${{ github.event_name }} - ${{ github.event.head_commit.message || github.ref_name }} - #${{ github.run_number }}"
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
-
 concurrency:
-  group: 3d-pinfx-${{ github.ref }}
+  group: curved-display-fx-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   build:
-    name: "Build 3D PinFX ${{ github.run_number }}.${{ github.run_attempt }} (OBS 28.1.2)"
+    name: "Build Curved Display FX ${{ github.run_number }}.${{ github.run_attempt }} (OBS 28.1.2)"
     runs-on: windows-2022
     timeout-minutes: 120
     env:
       PLUGIN_BUILD_VERSION: 0.1.${{ github.run_number }}.${{ github.run_attempt }}
-
     steps:
       - name: Checkout plugin
         uses: actions/checkout@v5
@@ -54,23 +50,20 @@ jobs:
           $env:CXXFLAGS = "/wd5286 /wd5287"
           ./CI/build-windows.ps1 -BuildArch x64 -BuildConfiguration Release
           cmake --install build64 --config Release
-      - name: Configure 3D PinFX
+      - name: Configure Curved Display FX
         shell: pwsh
         run: |
           $sdk = Join-Path $pwd "obs-sdk"
           cmake -S . -B build-plugin -A x64 -DOBS_SDK_ROOT="$sdk" -DPLUGIN_BUILD_VERSION="${{ env.PLUGIN_BUILD_VERSION }}"
-      - name: Build 3D PinFX
+      - name: Build Curved Display FX
         run: cmake --build build-plugin --config Release
       - name: Stage plugin package
         shell: pwsh
         run: |
           $stage = Join-Path $pwd "stage"
           cmake --install build-plugin --config Release --prefix $stage
-          $dll = Join-Path $stage "obs-plugins/64bit/obs-3d-pinfx.dll"
+          $dll = Join-Path $stage "obs-plugins/64bit/curved-display-fx.dll"
           if (!(Test-Path $dll)) { throw "Plugin DLL not found: $dll" }
-          Get-ChildItem $stage -Recurse -File | ForEach-Object {
-            Write-Host ($_.FullName.Substring($stage.Length + 1))
-          }
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --no-progress --yes
@@ -82,17 +75,17 @@ jobs:
           if (!(Test-Path $compiler)) { throw "Inno Setup compiler not found: $compiler" }
           & $compiler "/DPluginVersion=${{ env.PLUGIN_BUILD_VERSION }}" "installer/setup.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
-          $setup = "installer-output/3D-PinFX-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe"
+          $setup = "installer-output/Curved-Display-FX-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe"
           if (!(Test-Path $setup)) { throw "Setup executable not found: $setup" }
       - name: Upload Windows setup.exe
         uses: actions/upload-artifact@v6
         with:
-          name: 3D-PinFX-Setup-${{ env.PLUGIN_BUILD_VERSION }}
-          path: installer-output/3D-PinFX-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe
+          name: Curved-Display-FX-Setup-${{ env.PLUGIN_BUILD_VERSION }}
+          path: installer-output/Curved-Display-FX-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe
           if-no-files-found: error
       - name: Upload plugin package
         uses: actions/upload-artifact@v6
         with:
-          name: OBS-3D-PinFX-OBS28.1.2-windows-x64-${{ env.PLUGIN_BUILD_VERSION }}
+          name: Curved-Display-FX-OBS28.1.2-windows-x64-${{ env.PLUGIN_BUILD_VERSION }}
           path: stage/**
           if-no-files-found: error

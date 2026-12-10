@@ -1,17 +1,16 @@
 #ifndef PluginVersion
   #define PluginVersion "0.1.0"
 #endif
-
 [Setup]
-AppId={{6D6DDF4B-2D20-4D0A-8A19-3D4E7F9B8C21}
-AppName=3D PinFX for OBS Studio
+AppId={{B1E4F30A-9C67-4B7D-A2E1-5F3C8D6A9021}
+AppName=Curved Display FX for OBS Studio
 AppVersion={#PluginVersion}
 AppPublisher=Falti-cro
 DefaultDirName={autopf}\obs-studio
-DefaultGroupName=3D PinFX
-UninstallDisplayIcon={app}\obs-plugins\64bit\obs-3d-pinfx.dll
+DefaultGroupName=Curved Display FX
+UninstallDisplayIcon={app}\obs-plugins\64bit\curved-display-fx.dll
 OutputDir=..\installer-output
-OutputBaseFilename=3D-PinFX-Setup-{#PluginVersion}
+OutputBaseFilename=Curved-Display-FX-Setup-{#PluginVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -21,9 +20,7 @@ PrivilegesRequired=admin
 DisableProgramGroupPage=yes
 CloseApplications=yes
 RestartApplications=no
-
 [Files]
-Source: "..\stage\obs-plugins\64bit\obs-3d-pinfx.dll"; DestDir: "{app}\obs-plugins\64bit"; Flags: ignoreversion
-
+Source: "..\stage\obs-plugins\64bit\curved-display-fx.dll"; DestDir: "{app}\obs-plugins\64bit"; Flags: ignoreversion
 [Messages]
-WelcomeLabel2=This will install 3D PinFX for OBS Studio.\n\nPlease close OBS Studio before continuing.
+WelcomeLabel2=This will install Curved Display FX for OBS Studio.\n\nPlease close OBS Studio before continuing.

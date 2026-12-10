@@ -1,28 +1,37 @@
-# 3D PinFX
+# Curved Display FX
 
-A real-time 3D perspective and corner pin effect for OBS Studio.
+A real-time curved-display effect for OBS Studio. Map an ordinary video source onto a horizontally curved virtual display using a GPU-rendered cylindrical projection mesh.
 
-**Adjust all four corners directly in the main OBS preview — no sliders, no separate editor window.**
+## Initial controls
+
+- **Curvature** blends between a flat image and the cylindrical screen projection.
+- **Arc Angle** controls how far the virtual display wraps around the viewer.
+- **Horizontal Scale** adjusts the displayed width.
+
+The first implementation focuses on horizontal curvature. It is an OBS video filter and does not require a separate editor window or preview overlay.
 
 ## Build baseline
 
 - OBS Studio 28.1.2
 - Windows x64
 - Visual Studio 2022 / MSVC
-- Qt 6.3.1 from the OBS 28 build dependencies
-- CMake
+- CMake 3.20 or newer
 
-The GitHub Actions workflow caches the OBS 28.1.2 source checkout, its built SDK and downloaded Windows dependencies separately. Plugin changes therefore do not require rebuilding OBS.
+GitHub Actions builds against the OBS 28.1.2 SDK and packages the plugin DLL and a Windows setup executable.
 
-## Current status
+## Local build
 
-Initial plugin skeleton and reproducible OBS 28 build infrastructure. The preview overlay and perspective transformation will be implemented in subsequent steps.
+```powershell
+cmake -S . -B build-plugin -A x64 -DOBS_SDK_ROOT="C:\path\to\obs-studio"
+cmake --build build-plugin --config Release
+```
 
-## CI cache strategy
+The resulting module is `curved-display-fx.dll`. Install it to OBS' `obs-plugins/64bit` directory.
 
-GitHub Actions maintains two independent caches:
+## Rendering
 
-1. The OBS Studio 28.1.2 source checkout, including recursive submodules.
-2. The built OBS 28 SDK and its Windows build dependencies.
+The filter captures its input into an OBS texture, maps it onto a subdivided cylindrical projection mesh, and uses a 4× supersampled intermediate target with linear downsampling for antialiasing. OBS color-space handling is retained, including the supported SDR and HDR conversion techniques.
 
-These caches are separate from the plugin build directory. Once the initial OBS SDK cache has been populated, later plugin builds can reuse the OBS libraries and dependencies without rebuilding OBS.
+## Project status
+
+Initial implementation. The first CI build verifies compilation and packaging on the OBS 28.1.2 / Windows x64 baseline. Visual tuning and additional display-shaping controls can follow after runtime testing.
