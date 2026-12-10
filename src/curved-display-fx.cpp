@@ -45,6 +45,7 @@ void *create(obs_data_t *s, obs_source_t *source) {
 }
 void destroy(void *data) {
     auto *c=(CurvedDisplayFilter*)data;
+    delete c->overlay;
     if(c->capture||c->aa){obs_enter_graphics();if(c->capture)gs_texrender_destroy(c->capture);if(c->aa)gs_texrender_destroy(c->aa);obs_leave_graphics();}
     delete c;
 }
