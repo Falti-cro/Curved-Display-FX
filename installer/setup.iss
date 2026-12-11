@@ -1,5 +1,5 @@
 #ifndef PluginVersion
-  #define PluginVersion "0.2.0"
+  #define PluginVersion "0.2.1"
 #endif
 
 [Setup]
@@ -8,6 +8,7 @@ AppName=Curved FX
 AppVersion={#PluginVersion}
 AppPublisher=Falti-cro
 DefaultDirName={autopf}\obs-studio
+DisableDirPage=no
 DefaultGroupName=Curved FX
 UninstallDisplayIcon={app}\obs-plugins\64bit\obs-curved-fx.dll
 OutputDir=..\installer-output
