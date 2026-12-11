@@ -493,10 +493,6 @@ void drawSolid(gs_effect_t *effect, gs_eparam_t *colorParam,
 PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
     : QObject(parent)
 {
-    // Observe releases at application level: OBS may retarget the release
-    // after a preview handle drag, bypassing the OBSQTDisplay event filter.
-    if (qApp)
-        qApp->installEventFilter(this);
     scanTimer.setInterval(kPollIntervalMs);
     connect(&scanTimer, &QTimer::timeout, this, [this] { tick(); });
 
@@ -537,8 +533,6 @@ PinFXPreviewOverlay::PinFXPreviewOverlay(QObject *parent)
 
 PinFXPreviewOverlay::~PinFXPreviewOverlay()
 {
-    if (qApp)
-        qApp->removeEventFilter(this);
     scanTimer.stop();
     shiftCursorTimer.stop();
     obs_frontend_remove_event_callback(frontendEvent, this);
@@ -1022,9 +1016,12 @@ void PinFXPreviewOverlay::tick()
         if (displayWidget) {
             displayWidget->setMouseTracking(true);
             displayWidget->setAttribute(Qt::WA_Hover, true);
+            displayWidget->installEventFilter(this);
             hoveringEdge = false;
             shiftCursorTimer.start();
         }
+        if (displayWindow)
+            displayWindow->installEventFilter(this);
     }
 
     obs_display_t *newHandle = display ? display->GetDisplay() : nullptr;
@@ -1233,15 +1230,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 
 bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 {
-    // The application filter is used only to catch mouse releases. All other
-    // input continues to the existing widget-specific filters unchanged.
-    if (watched != displayWidget && watched != displayWindow &&
-        event->type() != QEvent::MouseButtonRelease)
-        return QObject::eventFilter(watched, event);
-
-    // QApplication-level release capture: OBS can redirect a release away
-    // from the preview widget after a yellow handle drag. Finalize the
-    // single drag transaction here before the widget-level filter sees it.
     if (event->type() == QEvent::MouseButtonRelease) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton &&
