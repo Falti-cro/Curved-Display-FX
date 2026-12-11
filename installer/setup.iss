@@ -9,7 +9,7 @@ AppVersion={#PluginVersion}
 AppPublisher=Falti-cro
 DefaultDirName={code:GetOBSInstallPath}
 DefaultGroupName=Curved FX
-UninstallDisplayIcon={app}\obs-plugins\64bit\curved-display-fx.dll
+UninstallDisplayIcon={app}\obs-plugins\64bit\obs-curved-fx.dll
 OutputDir=..\installer-output
 OutputBaseFilename=Curved-FX-Setup-v{#PluginVersion}
 Compression=lzma2
@@ -25,7 +25,7 @@ CloseApplications=yes
 RestartApplications=no
 
 [Files]
-Source: "..\stage\obs-plugins\64bit\curved-display-fx.dll"; DestDir: "{app}\obs-plugins\64bit"; Flags: ignoreversion
+Source: "..\stage\obs-plugins\64bit\obs-curved-fx.dll"; DestDir: "{app}\obs-plugins\64bit"; Flags: ignoreversion
 
 [Messages]
 WelcomeLabel2=This will install Curved Display FX for OBS Studio.\n\nPlease close OBS Studio before continuing.
@@ -74,7 +74,7 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    InstalledDll := ExpandConstant('{app}\obs-plugins\64bit\curved-display-fx.dll');
+    InstalledDll := ExpandConstant('{app}\obs-plugins\64bit\obs-curved-fx.dll');
     if not FileExists(InstalledDll) then
       RaiseException('Installation verification failed. Curved Display FX was not found at: ' + InstalledDll);
   end;
