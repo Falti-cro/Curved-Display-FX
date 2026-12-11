@@ -79,6 +79,8 @@ struct CurvedDisplayFilter {
     std::vector<curved_display::geometry::Vec2> importedVertices;
     std::vector<curved_display::geometry::Vec2> importedUvs;
     std::vector<unsigned> importedIndices;
+    bool importedSurfaceValid=false;
+    curved_display::geometry::Surface importedSurface=curved_display::geometry::flat_rectangle();
     curved_display::geometry::Surface surface=curved_display::geometry::flat_rectangle();
 };
 
@@ -303,6 +305,7 @@ void load(CurvedDisplayFilter *c, obs_data_t *s) {
         curves[i]->p2={read("_p2_x"),read("_p2_y")};
     }
     c->surface=surface;
+    c->importedSurfaceValid=false;
     c->importedVertices.clear();
     c->importedUvs.clear();
     c->importedIndices.clear();
@@ -343,6 +346,8 @@ void load(CurvedDisplayFilter *c, obs_data_t *s) {
                 c->importedVertices.clear();
             }
         }
+        if(c->importedVertices.size()==(size_t)count)
+            c->importedSurfaceValid=curved_display::geometry::surface_from_contour(c->importedVertices,c->importedSurface);
     }
 }
 void *create(obs_data_t *s, obs_source_t *source) {
@@ -443,25 +448,20 @@ void draw(CurvedDisplayFilter *c,uint32_t w,uint32_t h) {
         gs_effect_set_float(gs_effect_get_param_by_name(effect,"multiplier"),multiplier);
         while(gs_effect_loop(effect,tech)) {
             gs_render_start(true);
-            if(c->importedIndices.size()>=3 &&
-               c->importedUvs.size()==c->importedVertices.size()) {
-                for(unsigned index:c->importedIndices) {
-                    const auto &p=c->importedVertices[index];
-                    const auto &uv=c->importedUvs[index];
-                    const double px=0.5+(p.x-0.5)*scale;
-                    gs_color(0xFFFFFFFF);
-                    gs_texcoord((float)uv.x,(float)uv.y,0);
-                    gs_vertex2f((float)(px*w),(float)(p.y*h));
-                }
-                gs_render_stop(GS_TRIS);
-                continue;
-            }
+            const auto &activeSurface=c->importedSurfaceValid?c->importedSurface:surface;
+            auto emit=[&](double u,double v) {
+                curved_display::geometry::Vec2 p{u,v};
+                if(!curved_display::geometry::evaluate(activeSurface,u,v,p)) p={u,v};
+                p.x=0.5+(p.x-0.5)*scale;
+                gs_color(0xFFFFFFFF); gs_texcoord((float)u,(float)v,0);
+                gs_vertex2f((float)(p.x*w),(float)(p.y*h));
+            };
             for(unsigned y=0;y<divisions;++y) for(unsigned x=0;x<divisions;++x) {
                 const double u0=(double)x/divisions,u1=(double)(x+1)/divisions;
                 const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
                 // Full source UV range is mapped onto the curved Coons patch.
-                emitVertex(u0,v0); emitVertex(u1,v0); emitVertex(u1,v1);
-                emitVertex(u0,v0); emitVertex(u1,v1); emitVertex(u0,v1);
+                emit(u0,v0); emit(u1,v0); emit(u1,v1);
+                emit(u0,v0); emit(u1,v1); emit(u0,v1);
             }
             gs_render_stop(GS_TRIS);
         }
