@@ -1025,7 +1025,6 @@ void PinFXPreviewOverlay::tick()
             hoveringEdge = false;
             shiftCursorTimer.start();
         }
-        if (displayWindow)
     }
 
     obs_display_t *newHandle = display ? display->GetDisplay() : nullptr;
@@ -1240,7 +1239,6 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         event->type() != QEvent::MouseButtonRelease)
         return QObject::eventFilter(watched, event);
 
-{
     // QApplication-level release capture: OBS can redirect a release away
     // from the preview widget after a yellow handle drag. Finalize the
     // single drag transaction here before the widget-level filter sees it.
@@ -1273,7 +1271,6 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         }
     }
 
-{
     if (event->type() == QEvent::FocusIn) {
         if (watched == effectFilterList.data())
             activeFilterList = effectFilterList;
