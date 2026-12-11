@@ -53,7 +53,7 @@ inline bool inside_triangle(Vec2 p,Vec2 a,Vec2 b,Vec2 c,double sign){
 }
 // Ear clipping preserves the traced contour, including concave boundaries.
 inline bool triangulate(const std::vector<Vec2> &p,std::vector<unsigned> &indices){
- indices.clear();if(p.size()<3||p.size()>128)return false;
+ indices.clear();if(p.size()<3||p.size()>512)return false;
  const double area=polygon_area(p);if(std::abs(area)<1e-9)return false;const double sign=area>0?1.0:-1.0;
  std::vector<unsigned> ring(p.size());for(unsigned i=0;i<ring.size();++i)ring[i]=i;
  size_t guard=0;while(ring.size()>3&&guard++<p.size()*p.size()){
