@@ -49,38 +49,76 @@ constexpr double kPreviewFrameThickness = 2.0;
 
 struct Corner { double x, y; };
 using Corners = std::array<Corner, 4>;
-using CurveState = std::array<double, 8>;
+using UndoState = std::array<double, 16>;
 using AddUndoFn = void (*)(const char*, void(*)(const char*), void(*)(const char*), const char*, const char*, bool);
-static CurveState readCurveState(obs_source_t *f) {
- CurveState v{}; if(!f)return v; obs_data_t *s=obs_source_get_settings(f);
- const char *yk[4]={"curve_top_1","curve_top_2","curve_bottom_1","curve_bottom_2"};
- const char *xk[4]={"curve_top_1_x","curve_top_2_x","curve_bottom_1_x","curve_bottom_2_x"};
- for(int i=0;i<4;i++){v[i]=obs_data_get_double(s,yk[i]);v[i+4]=obs_data_get_double(s,xk[i]);}
- obs_data_release(s); return v;
+static UndoState readUndoState(obs_source_t *filter) {
+    UndoState v{};
+    if (!filter) return v;
+    obs_data_t *s = obs_source_get_settings(filter);
+    const char *cornerKeys[4][2] = {
+        {"corner_tl_x","corner_tl_y"}, {"corner_tr_x","corner_tr_y"},
+        {"corner_br_x","corner_br_y"}, {"corner_bl_x","corner_bl_y"}
+    };
+    const char *curveY[4] = {"curve_top_1","curve_top_2","curve_bottom_1","curve_bottom_2"};
+    const char *curveX[4] = {"curve_top_1_x","curve_top_2_x","curve_bottom_1_x","curve_bottom_2_x"};
+    for (int i=0;i<4;i++) {
+        v[i*2] = obs_data_get_double(s, cornerKeys[i][0]);
+        v[i*2+1] = obs_data_get_double(s, cornerKeys[i][1]);
+        v[8+i] = obs_data_get_double(s, curveY[i]);
+        v[12+i] = obs_data_get_double(s, curveX[i]);
+    }
+    obs_data_release(s);
+    return v;
 }
-static QByteArray curveUndoJson(const QString &p,const QString &f,const CurveState &v) {
- QJsonObject o; o.insert("parent",p); o.insert("filter",f); QJsonArray a;
- for(double x:v)a.append(x); o.insert("v",a); return QJsonDocument(o).toJson(QJsonDocument::Compact);
+static QByteArray undoStateJson(const QString &parent,const QString &filter,const UndoState &v) {
+    QJsonObject o; o.insert("parent",parent); o.insert("filter",filter);
+    QJsonArray a; for (double x : v) a.append(x);
+    o.insert("v",a);
+    return QJsonDocument(o).toJson(QJsonDocument::Compact);
 }
-static void applyCurveUndo(const char *data) {
- QJsonDocument d=QJsonDocument::fromJson(QByteArray(data?data:"")); if(!d.isObject())return;
- QJsonObject o=d.object(); QString pn=o.value("parent").toString(),fn=o.value("filter").toString(); QJsonArray a=o.value("v").toArray();
- if(pn.isEmpty()||fn.isEmpty()||a.size()!=8)return;
- obs_source_t *p=obs_get_source_by_name(pn.toUtf8().constData()); if(!p)return;
- obs_source_t *f=obs_source_get_filter_by_name(p,fn.toUtf8().constData());
- if(f){obs_data_t *s=obs_source_get_settings(f);
- const char *yk[4]={"curve_top_1","curve_top_2","curve_bottom_1","curve_bottom_2"};
- const char *xk[4]={"curve_top_1_x","curve_top_2_x","curve_bottom_1_x","curve_bottom_2_x"};
- for(int i=0;i<4;i++){obs_data_set_double(s,yk[i],a[i].toDouble());obs_data_set_double(s,xk[i],a[i+4].toDouble());}
- obs_source_update(f,s);obs_data_release(s);obs_source_release(f);} obs_source_release(p);
+static void applyUndoState(const char *data) {
+    QJsonDocument d=QJsonDocument::fromJson(QByteArray(data?data:""));
+    if (!d.isObject()) return;
+    QJsonObject o=d.object();
+    const QString parentName=o.value("parent").toString();
+    const QString filterName=o.value("filter").toString();
+    const QJsonArray a=o.value("v").toArray();
+    if (parentName.isEmpty() || filterName.isEmpty() || a.size()!=16) return;
+    obs_source_t *parent=obs_get_source_by_name(parentName.toUtf8().constData());
+    if (!parent) return;
+    obs_source_t *filter=obs_source_get_filter_by_name(parent,filterName.toUtf8().constData());
+    if (filter) {
+        obs_data_t *s=obs_source_get_settings(filter);
+        const char *cornerKeys[4][2] = {
+            {"corner_tl_x","corner_tl_y"}, {"corner_tr_x","corner_tr_y"},
+            {"corner_br_x","corner_br_y"}, {"corner_bl_x","corner_bl_y"}
+        };
+        const char *curveY[4] = {"curve_top_1","curve_top_2","curve_bottom_1","curve_bottom_2"};
+        const char *curveX[4] = {"curve_top_1_x","curve_top_2_x","curve_bottom_1_x","curve_bottom_2_x"};
+        for (int i=0;i<4;i++) {
+            obs_data_set_double(s,cornerKeys[i][0],a[i*2].toDouble());
+            obs_data_set_double(s,cornerKeys[i][1],a[i*2+1].toDouble());
+            obs_data_set_double(s,curveY[i],a[8+i].toDouble());
+            obs_data_set_double(s,curveX[i],a[12+i].toDouble());
+        }
+        obs_source_update(filter,s);
+        obs_data_release(s);
+        obs_source_release(filter);
+    }
+    obs_source_release(parent);
 }
-static void curveUndo(const char *d){applyCurveUndo(d);}
-static void curveRedo(const char *d){applyCurveUndo(d);}
-static void addCurveUndo(const QString &p,const QString &f,const CurveState &before,const CurveState &after) {
- HMODULE m=GetModuleHandleW(L"obs-frontend-api.dll"); if(!m)return;
- auto fn=reinterpret_cast<AddUndoFn>(GetProcAddress(m,"obs_frontend_add_undo_redo_action")); if(!fn)return;
- QByteArray u=curveUndoJson(p,f,before),r=curveUndoJson(p,f,after); if(u==r)return;
- fn("Curved FX: Bezier Handle",curveUndo,curveRedo,u.constData(),r.constData(),false);
+static void previewControlUndo(const char *d){applyUndoState(d);}
+static void previewControlRedo(const char *d){applyUndoState(d);}
+static void addPreviewControlUndo(const QString &parent,const QString &filter,
+                                  const UndoState &before,const UndoState &after) {
+    HMODULE m=GetModuleHandleW(L"obs-frontend-api.dll");
+    if (!m) return;
+    auto fn=reinterpret_cast<AddUndoFn>(GetProcAddress(m,"obs_frontend_add_undo_redo_action"));
+    if (!fn) return;
+    QByteArray u=undoStateJson(parent,filter,before),r=undoStateJson(parent,filter,after);
+    if (u==r) return;
+    fn("Curved FX: Preview Control",previewControlUndo,previewControlRedo,
+       u.constData(),r.constData(),false);
 }
 
 Corners readCorners(obs_source_t *filter)
@@ -1314,7 +1352,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             draggingBezier=curveHit; draggingCorner=-1; draggingEdge=-1; draggingWhole=false;
             dragStartBezierValue=curveValues[curveHit];
             dragStartBezierX=curveXValues[curveHit];
-            dragStartCurveState=readCurveState(filter);
+            dragStartUndoState=readUndoState(filter);
             dragStartParentName=QString::fromUtf8(obs_source_get_name(source));
             dragStartFilterName=QString::fromUtf8(obs_source_get_name(filter));
             dragStartX=px; dragStartY=py;
@@ -1327,6 +1365,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             draggingEdge = -1;
             draggingBezier = -1;
             draggingWhole = false;
+            dragStartUndoState = readUndoState(filter);
+            dragStartParentName = QString::fromUtf8(obs_source_get_name(source));
+            dragStartFilterName = QString::fromUtf8(obs_source_get_name(filter));
             displayWidget->setFocusPolicy(Qt::StrongFocus);
             displayWidget->setFocus(Qt::MouseFocusReason);
             displayWidget->grabMouse();
@@ -1354,6 +1395,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             draggingCorner = -1;
             draggingEdge = edgeHit;
             draggingWhole = false;
+            dragStartUndoState = readUndoState(filter);
+            dragStartParentName = QString::fromUtf8(obs_source_get_name(source));
+            dragStartFilterName = QString::fromUtf8(obs_source_get_name(filter));
             dragStartCorners = {{corners[0].x, corners[0].y,
                                  corners[1].x, corners[1].y,
                                  corners[2].x, corners[2].y,
@@ -1393,6 +1437,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         if (pointInQuad({px, py}, visibleCorners)) {
             draggingCorner = -1;
             draggingWhole = true;
+            dragStartUndoState = readUndoState(filter);
+            dragStartParentName = QString::fromUtf8(obs_source_get_name(source));
+            dragStartFilterName = QString::fromUtf8(obs_source_get_name(filter));
             dragStartCorners = {{corners[0].x, corners[0].y,
                                  corners[1].x, corners[1].y,
                                  corners[2].x, corners[2].y,
@@ -1420,7 +1467,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             const double deltaX=(mouse->position().x()*dpr-dragStartX)/std::max(1.0,displayWidget->width()*dpr);
             obs_data_t *settings=obs_source_get_settings(filter);
             if(draggingBezier < 4){
-                const double value=std::clamp(dragStartBezierValue+deltaY,-0.75,0.75);
+                const double value=std::clamp(dragStartBezierValue+deltaY*2.0,-0.75,0.75);
                 const double minX=draggingBezier%2==0?0.05:0.10;
                 const double maxX=draggingBezier%2==0?0.90:0.95;
                 const double candidateX=std::clamp(dragStartBezierX+deltaX,minX,maxX);
@@ -1941,19 +1988,17 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole || draggingBezier >= 0)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton) {
-            if (draggingBezier >= 0) {
-                obs_source_t *activeFilter = nullptr;
-                {
-                    std::lock_guard<std::mutex> lock(stateMutex);
-                    if (filterSource)
-                        activeFilter = obs_weak_source_get_source(filterSource);
-                }
-                if (activeFilter) {
-                    const CurveState after = readCurveState(activeFilter);
-                    addCurveUndo(dragStartParentName, dragStartFilterName,
-                                 dragStartCurveState, after);
-                    obs_source_release(activeFilter);
-                }
+            obs_source_t *activeFilter = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(stateMutex);
+                if (filterSource)
+                    activeFilter = obs_weak_source_get_source(filterSource);
+            }
+            if (activeFilter) {
+                const UndoState after = readUndoState(activeFilter);
+                addPreviewControlUndo(dragStartParentName, dragStartFilterName,
+                                      dragStartUndoState, after);
+                obs_source_release(activeFilter);
             }
             draggingCorner = -1;
             draggingEdge = -1;

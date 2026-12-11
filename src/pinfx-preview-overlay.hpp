@@ -62,7 +62,7 @@ private:
     int draggingBezier = -1;
     double dragStartBezierValue = 0.0;
     double dragStartBezierX = 0.0;
-    std::array<double,8> dragStartCurveState{};
+    std::array<double,16> dragStartUndoState{};
     QString dragStartParentName;
     QString dragStartFilterName;
     int draggingEdge = -1;
