@@ -98,6 +98,13 @@ jobs:
           $env:CXXFLAGS = "/wd5286 /wd5287"
           ./CI/build-windows.ps1 -BuildArch x64 -BuildConfiguration Release
           cmake --install build64 --config Release
+      - name: Restore Curved FX CMake build cache
+        uses: actions/cache@v5
+        with:
+          path: build-plugin
+          key: curved-fx-build-win2022-obs28-v1-${{ hashFiles('CMakeLists.txt', 'cmake/**', '.github/workflows/windows-build.yml') }}
+          restore-keys: |
+            curved-fx-build-win2022-obs28-v1-
       - name: Configure Curved Display FX
         shell: pwsh
         run: |
