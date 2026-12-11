@@ -294,7 +294,7 @@ void video_render(void *data,gs_effect_t *effect) {
 void video_tick(void *data,float seconds){UNUSED_PARAMETER(seconds);((CurvedDisplayFilter*)data)->processed=false;}
 obs_source_info info={};
 }
-MODULE_EXPORT const char *obs_module_description(void){return "Curved Display FX - cylindrical display curvature filter for OBS Studio";}
+MODULE_EXPORT const char *obs_module_description(void){return "Curved FX - cylindrical display curvature filter for OBS Studio";}
 bool obs_module_load(void){
     info.id="curved_display_fx_filter";info.type=OBS_SOURCE_TYPE_FILTER;info.output_flags=OBS_SOURCE_VIDEO|OBS_SOURCE_SRGB;
     info.get_name=filter_name;info.create=create;info.destroy=destroy;info.get_properties=properties;info.get_defaults=defaults;info.update=update;info.video_render=video_render;info.video_tick=video_tick;
