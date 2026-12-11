@@ -1230,6 +1230,39 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
 
 bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 {
+    // QApplication-level release capture: OBS can redirect a release away
+    // from the preview widget after a yellow handle drag. Finalize the
+    // single drag transaction here before the widget-level filter sees it.
+    if (event->type() == QEvent::MouseButtonRelease) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::LeftButton &&
+            (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole || draggingBezier >= 0)) {
+            obs_source_t *activeFilter = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(stateMutex);
+                if (filterSource)
+                    activeFilter = obs_weak_source_get_source(filterSource);
+            }
+            if (activeFilter) {
+                const UndoState after = readUndoState(activeFilter);
+                addPreviewControlUndo(dragStartParentName, dragStartFilterName,
+                                      dragStartUndoState, after);
+                obs_source_release(activeFilter);
+            }
+            draggingCorner = -1;
+            draggingEdge = -1;
+            draggingBezier = -1;
+            draggingWhole = false;
+            if (displayWidget) {
+                displayWidget->releaseMouse();
+                displayWidget->unsetCursor();
+            }
+            mouse->accept();
+            return true;
+        }
+    }
+
+{
     if (event->type() == QEvent::FocusIn) {
         if (watched == effectFilterList.data())
             activeFilterList = effectFilterList;
