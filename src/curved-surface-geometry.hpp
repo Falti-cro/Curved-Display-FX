@@ -82,7 +82,7 @@ inline bool fit_boundary(const std::vector<Vec2> &points, CubicBezier &curve) {
   a+=x*x;b+=x*y;c+=y*y;r1=r1+residual*x;r2=r2+residual*y;
  }
  const double det=a*c-b*b;
- if(std::abs(det)<1e-12){curve.p1=curve.p0+(curve.p3-curve.p0)/3.0;curve.p2=curve.p0+(curve.p3-curve.p0)*(2.0/3.0);}
+ if(std::abs(det)<1e-12){curve.p1=curve.p0+(curve.p3-curve.p0)*(1.0/3.0);curve.p2=curve.p0+(curve.p3-curve.p0)*(2.0/3.0);}
  else {curve.p1=(r1*c-r2*b)*(1.0/det);curve.p2=(r2*a-r1*b)*(1.0/det);}
  return finite(curve.p1)&&finite(curve.p2);
 }
