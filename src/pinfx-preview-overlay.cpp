@@ -1878,9 +1878,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole || draggingBezier >= 0)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton) {
-            
             draggingCorner = -1;
             draggingEdge = -1;
+            draggingBezier = -1;
             draggingWhole = false;
             if (displayWidget) {
                 displayWidget->releaseMouse();
