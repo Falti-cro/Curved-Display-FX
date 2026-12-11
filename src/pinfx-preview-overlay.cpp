@@ -914,11 +914,6 @@ void PinFXPreviewOverlay::tick()
         selectionChanged = filterSelected != selected;
         filterSelected = selected;
         if (selectionChanged && !selected) {
-            if (draggingBezier >= 0) {
-                obs_source_t *f=nullptr;
-                { std::lock_guard<std::mutex> lock(stateMutex); if(filterSource) f=obs_weak_source_get_source(filterSource); }
-                if(f){ addCurveUndo(dragStartParentName,dragStartFilterName,dragStartCurveState,readCurveState(f)); obs_source_release(f); }
-            }
             draggingCorner = -1;
             draggingEdge = -1;
             draggingBezier = -1;
@@ -1946,6 +1941,20 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole || draggingBezier >= 0)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton) {
+            if (draggingBezier >= 0) {
+                obs_source_t *activeFilter = nullptr;
+                {
+                    std::lock_guard<std::mutex> lock(stateMutex);
+                    if (filterSource)
+                        activeFilter = obs_weak_source_get_source(filterSource);
+                }
+                if (activeFilter) {
+                    const CurveState after = readCurveState(activeFilter);
+                    addCurveUndo(dragStartParentName, dragStartFilterName,
+                                 dragStartCurveState, after);
+                    obs_source_release(activeFilter);
+                }
+            }
             draggingCorner = -1;
             draggingEdge = -1;
             draggingBezier = -1;
