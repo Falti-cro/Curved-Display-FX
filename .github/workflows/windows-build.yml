@@ -114,8 +114,14 @@ jobs:
           if (Test-Path $zip) { Remove-Item $zip -Force }
           Compress-Archive -Path "stage/*" -DestinationPath $zip -CompressionLevel Optimal
           if (!(Test-Path $zip)) { throw "Plugin ZIP was not created: $zip" }
+      - name: Upload plugin folders to Actions
+        uses: actions/upload-artifact@v6
+        with:
+          name: OBS-Curved-FX-v${{ env.PLUGIN_BUILD_VERSION }}
+          path: stage/**
+          if-no-files-found: error
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
         uses: softprops/action-gh-release@v2
         with:
           name: Curved FX v${{ env.PLUGIN_BUILD_VERSION }}
