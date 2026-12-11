@@ -1,17 +1,24 @@
 # Curved FX
 
-An OBS Studio filter for mapping a source onto a user-defined contour.
+An OBS Studio filter for mapping an OBS source onto a user-defined display surface.
 
-## Workflow
+## Workflows
 
+### Manual contour capture
 1. Add the filter to a source.
 2. Start **Capture Target Contour**.
-3. In the OBS filter preview, left-click points along the target outline.
-4. Right-click to finish capturing the contour.
+3. Trace the target outline in the capture canvas.
+4. Finish and apply the contour.
 
-The captured polygon is triangulated and the source texture is mapped to it. The filter also provides a **Horizontal Scale** control.
+### Studio template import (planned)
+Import a PNG studio image whose LED/display opening is transparent. Curved FX will analyse the alpha channel, extract and clean the display boundary, build a mesh, and map the OBS source into that shape. The workflow is designed for different studio layouts and irregular display silhouettes, not a fixed screen preset.
 
-The current implementation uses a captured contour. It is not a fixed cylindrical-screen preset, and it does not provide a drag-handle editor for the contour.
+The alpha mask describes the 2D target silhouette. It does not by itself describe depth or the full 3D projection; those require additional calibration or user adjustment.
+
+## Geometry
+The general representation is a 2D boundary polygon plus a triangulated mesh with explicit source UV coordinates. A four-sided surface may additionally use four cubic Bezier boundaries and a Coons patch as a compact editable representation. The general mesh path must not depend on that special case.
+
+Initial template-import scope: one connected transparent region without holes. Multiple disconnected regions and holes are future extensions.
 
 ## Requirements
 
