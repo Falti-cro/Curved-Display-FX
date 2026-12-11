@@ -1275,6 +1275,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         if (hit >= 0) {
             draggingCorner = hit;
             draggingEdge = -1;
+            draggingBezier = -1;
             draggingWhole = false;
             displayWidget->setFocusPolicy(Qt::StrongFocus);
             displayWidget->setFocus(Qt::MouseFocusReason);
@@ -1874,7 +1875,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
     }
 
     if (event->type() == QEvent::MouseButtonRelease &&
-        (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole)) {
+        (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole || draggingBezier >= 0)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton) {
             
