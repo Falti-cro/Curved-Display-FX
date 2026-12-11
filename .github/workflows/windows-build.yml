@@ -71,7 +71,7 @@ jobs:
           path: |
             obs-source/libobs
             obs-source/deps/w32-pthreads
-            obs-source/UI/obs-frontend-api
+            obs-source/UI
           key: obs28-headers-28.1.2-windows-2022-v1
       - name: Checkout only required OBS headers
         if: steps.obs-sdk-cache.outputs.cache-hit == 'true' && steps.obs-headers-cache.outputs.cache-hit != 'true'
@@ -83,7 +83,7 @@ jobs:
           sparse-checkout: |
             libobs
             deps/w32-pthreads
-            UI/obs-frontend-api
+            UI
           sparse-checkout-cone-mode: true
       - name: Copy cached OBS headers into SDK layout
         if: steps.obs-sdk-cache.outputs.cache-hit == 'true'
@@ -94,7 +94,7 @@ jobs:
           New-Item -ItemType Directory -Force obs-sdk/deps | Out-Null
           Copy-Item obs-source/deps/w32-pthreads obs-sdk/deps/w32-pthreads -Recurse -Force
           New-Item -ItemType Directory -Force obs-sdk/UI | Out-Null
-          Copy-Item obs-source/UI/obs-frontend-api obs-sdk/UI/obs-frontend-api -Recurse -Force
+          Copy-Item obs-source/UI obs-sdk/UI -Recurse -Force
       - name: Build OBS 28 SDK
         if: steps.obs-sdk-cache.outputs.cache-hit != 'true'
         shell: pwsh
