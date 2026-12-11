@@ -1,14 +1,17 @@
 # Curved FX
 
-A real-time curved-display effect for OBS Studio. Map an ordinary video source onto a horizontally curved virtual display using a GPU-rendered cylindrical projection mesh.
+An OBS Studio filter for mapping a source onto a user-defined contour.
 
-## Controls
+## Workflow
 
-- **Curvature** blends between a flat image and the cylindrical screen projection.
-- **Arc Angle** controls how far the virtual display wraps around the viewer.
-- **Horizontal Scale** adjusts the displayed width.
+1. Add the filter to a source.
+2. Start **Capture Target Contour**.
+3. In the OBS filter preview, left-click points along the target outline.
+4. Right-click to finish capturing the contour.
 
-The first implementation focuses on horizontal curvature. It is an OBS video filter and does not require a separate editor window or preview overlay.
+The captured polygon is triangulated and the source texture is mapped to it. The filter also provides a **Horizontal Scale** control.
+
+The current implementation uses a captured contour. It is not a fixed cylindrical-screen preset, and it does not provide a drag-handle editor for the contour.
 
 ## Requirements
 
@@ -19,12 +22,12 @@ The first implementation focuses on horizontal curvature. It is an OBS video fil
 
 ## Installation
 
-Open the [GitHub Releases](https://github.com/Falti-cro/Curved-Display-FX/releases) page and download the latest **Curved-FX-Setup-vX.Y.Z.exe** installer. Close OBS Studio, run the installer, and restart OBS Studio.
+Download the latest installer from [GitHub Releases](https://github.com/Falti-cro/obs-curved-fx/releases):
 
-## Build and versioning
+**Curved-FX-Setup-vX.Y.Z.exe**
 
-GitHub Actions builds against OBS Studio 28.1.2, runs the curved-surface geometry tests, and uploads a versioned installer artifact. Tagged versions (vX.Y.Z) are published as GitHub Releases with the installer attached. Development builds use 0.2.0-dev; official releases use an explicit semantic version independent of the Actions run number.
+Close OBS Studio before installing, then restart OBS.
 
-## Rendering
+## Build
 
-The filter captures its input into an OBS texture, maps it onto a subdivided cylindrical projection mesh, and uses a 4× supersampled intermediate target with linear downsampling for antialiasing. OBS color-space handling is retained, including the supported SDR and HDR conversion techniques.
+GitHub Actions builds the Windows x64 installer and runs the curved-surface geometry tests. Tagged versions (vX.Y.Z) are published as GitHub Releases.
