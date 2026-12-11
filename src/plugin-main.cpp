@@ -240,6 +240,10 @@ double cubicBezier(double t, double p1, double p2, double p3){
     return 3.0*q*q*t*p1 + 3.0*q*t*t*p2 + t*t*t*p3;
 }
 double cubicBezierYAtX(double x, double y1, double y2, double x1, double x2){
+    // Preserve both endpoints exactly. Bisection alone approaches t=0/1 but
+    // never reaches them, which can introduce tiny corner drift.
+    if (x <= 0.0 || x >= 1.0)
+        return 0.0;
     // Invert the monotonic x component so horizontal handle movement changes
     // the actual control-point positions without changing edge endpoints.
     double lo=0.0, hi=1.0;
@@ -253,9 +257,14 @@ double cubicBezierYAtX(double x, double y1, double y2, double x1, double x2){
 Point mapCurvedPoint(const double h[8], double u, double v,
                      const std::array<double,4>& c,
                      const std::array<double,4>& x){
+    Point p=mapPoint(h,u,v);
+    // The complete left and right boundaries are fixed. In particular, all
+    // four corner vertices are returned directly from the homography without
+    // any Bezier arithmetic or floating-point approximation.
+    if (u <= 0.0 || u >= 1.0)
+        return p;
     const double top=cubicBezierYAtX(u,c[0],c[1],x[0],x[1]);
     const double bottom=cubicBezierYAtX(u,c[2],c[3],x[2],x[3]);
-    Point p=mapPoint(h,u,v);
     p.y += (1.0-v)*top + v*bottom;
     return p;
 }
