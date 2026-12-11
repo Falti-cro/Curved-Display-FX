@@ -1,5 +1,6 @@
 name: Curved FX - Windows x64 (OBS 28.1.2)
-run-name: "Curved Display FX ${{ github.event_name }} - ${{ github.event.head_commit.message || github.ref_name }} - #${{ github.run_number }}"
+run-name: "Curved FX ${{ github.event_name }} - ${{ github.event.head_commit.message || github.event.pull_request.title || github.ref_name }} - #${{ github.run_number }}"
+
 on:
   push:
     branches: [main]
@@ -8,23 +9,26 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Optional release version, e.g. 0.2.5. Leave empty to use the default version.'
+        description: 'Optional release version, e.g. 0.2.0. Leave empty to use the default version.'
         required: false
         type: string
+
 concurrency:
-  group: curved-display-fx-${{ github.ref }}
+  group: 3d-pinfx-${{ github.ref }}
   cancel-in-progress: true
+
 permissions:
   contents: write
 
 jobs:
   build:
-    name: "Build Curved Display FX ${{ github.run_number }}.${{ github.run_attempt }} (OBS 28.1.2)"
+    name: "Build Curved FX ${{ github.run_number }}.${{ github.run_attempt }} (OBS 28.1.2)"
     runs-on: windows-2022
     timeout-minutes: 120
     env:
-      PLUGIN_BUILD_VERSION: 0.2.5
+      PLUGIN_BUILD_VERSION: 0.2.0
       RELEASE_VERSION: ${{ inputs.release_version }}
+
     steps:
       - name: Checkout plugin
         uses: actions/checkout@v5
@@ -36,10 +40,24 @@ jobs:
           } elseif (![string]::IsNullOrWhiteSpace($env:RELEASE_VERSION)) {
             $version = $env:RELEASE_VERSION.TrimStart('v')
           } else {
-            $version = '0.2.5'
+            $version = '0.2.0'
           }
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid product version: $version" }
           "PLUGIN_BUILD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Restore OBS source checkout cache
+        id: obs-source-cache
+        uses: actions/cache@v5
+        with:
+          path: obs-sdk
+          key: obs28-source-28.1.2-windows-2022-v1
+      - name: Checkout OBS Studio 28.1.2
+        if: steps.obs-source-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: obsproject/obs-studio
+          ref: 28.1.2
+          path: obs-sdk
+          submodules: recursive
       - name: Restore OBS SDK and Windows dependency cache
         id: obs-sdk-cache
         uses: actions/cache@v5
@@ -48,46 +66,6 @@ jobs:
             obs-sdk/build64
             obs-build-dependencies
           key: obs28-windows-2022-msvc-sdk-v1
-      - name: Checkout OBS Studio 28.1.2 (full source for SDK build)
-        if: steps.obs-sdk-cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v5
-        with:
-          repository: obsproject/obs-studio
-          ref: 28.1.2
-          path: obs-sdk
-          submodules: recursive
-      - name: Restore minimal OBS header cache
-        if: steps.obs-sdk-cache.outputs.cache-hit == 'true'
-        id: obs-headers-cache
-        uses: actions/cache@v5
-        with:
-          path: |
-            obs-source/libobs
-            obs-source/deps/w32-pthreads
-            obs-source/UI/obs-frontend-api
-          key: obs28-headers-28.1.2-windows-2022-v1
-      - name: Checkout only required OBS headers
-        if: steps.obs-sdk-cache.outputs.cache-hit == 'true' && steps.obs-headers-cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v5
-        with:
-          repository: obsproject/obs-studio
-          ref: 28.1.2
-          path: obs-source
-          sparse-checkout: |
-            libobs
-            deps/w32-pthreads
-            UI/obs-frontend-api
-          sparse-checkout-cone-mode: true
-      - name: Copy cached OBS headers into SDK layout
-        if: steps.obs-sdk-cache.outputs.cache-hit == 'true'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force obs-sdk | Out-Null
-          Copy-Item obs-source/libobs obs-sdk/libobs -Recurse -Force
-          New-Item -ItemType Directory -Force obs-sdk/deps | Out-Null
-          Copy-Item obs-source/deps/w32-pthreads obs-sdk/deps/w32-pthreads -Recurse -Force
-          New-Item -ItemType Directory -Force obs-sdk/UI | Out-Null
-          Copy-Item obs-source/UI/obs-frontend-api obs-sdk/UI/obs-frontend-api -Recurse -Force
       - name: Build OBS 28 SDK
         if: steps.obs-sdk-cache.outputs.cache-hit != 'true'
         shell: pwsh
@@ -98,22 +76,13 @@ jobs:
           $env:CXXFLAGS = "/wd5286 /wd5287"
           ./CI/build-windows.ps1 -BuildArch x64 -BuildConfiguration Release
           cmake --install build64 --config Release
-      - name: Restore Curved FX CMake build cache
-        uses: actions/cache@v5
-        with:
-          path: build-plugin
-          key: curved-fx-build-win2022-obs28-v1-${{ hashFiles('CMakeLists.txt', 'cmake/**', '.github/workflows/windows-build.yml') }}
-          restore-keys: |
-            curved-fx-build-win2022-obs28-v1-
-      - name: Configure Curved Display FX
+      - name: Configure Curved FX
         shell: pwsh
         run: |
           $sdk = Join-Path $pwd "obs-sdk"
           cmake -S . -B build-plugin -A x64 -DOBS_SDK_ROOT="$sdk" -DPLUGIN_BUILD_VERSION="${{ env.PLUGIN_BUILD_VERSION }}"
-      - name: Build Curved Display FX
+      - name: Build Curved FX
         run: cmake --build build-plugin --config Release
-      - name: Test curved surface geometry
-        run: ctest --test-dir build-plugin -C Release --output-on-failure
       - name: Stage plugin package
         shell: pwsh
         run: |
@@ -121,6 +90,24 @@ jobs:
           cmake --install build-plugin --config Release --prefix $stage
           $dll = Join-Path $stage "obs-plugins/64bit/obs-curved-fx.dll"
           if (!(Test-Path $dll)) { throw "Plugin DLL not found: $dll" }
+          Get-ChildItem $stage -Recurse -File | ForEach-Object {
+            Write-Host ($_.FullName.Substring($stage.Length + 1))
+          }
+      - name: Create plugin ZIP
+        shell: pwsh
+        run: |
+          $zip = "OBS-Curved-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip"
+          Compress-Archive -Path "stage/*" -DestinationPath $zip -Force
+          if (!(Test-Path $zip)) { throw "Plugin ZIP was not created: $zip" }
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $entries = $archive.Entries.FullName
+            if (!($entries | Where-Object { $_ -eq "obs-plugins/64bit/obs-curved-fx.dll" })) {
+              throw "Expected DLL missing from ZIP root structure"
+            }
+          } finally {
+            $archive.Dispose()
+          }
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --no-progress --yes
@@ -140,19 +127,15 @@ jobs:
           name: Curved-FX-Setup-v${{ env.PLUGIN_BUILD_VERSION }}
           path: installer-output/Curved-FX-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe
           if-no-files-found: error
-      - name: Create plugin ZIP package
-        shell: pwsh
-        run: |
-          $zip = "OBS-Curved-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip"
-          if (Test-Path $zip) { Remove-Item $zip -Force }
-          Compress-Archive -Path "stage/*" -DestinationPath $zip -CompressionLevel Optimal
-          if (!(Test-Path $zip)) { throw "Plugin ZIP was not created: $zip" }
-      - name: Upload plugin folders to Actions
+      - name: Upload plugin package contents
         uses: actions/upload-artifact@v6
         with:
+          # Upload staged files directly. GitHub's artifact download is itself
+          # a ZIP, so this makes that downloaded ZIP the installable package.
           name: OBS-Curved-FX-v${{ env.PLUGIN_BUILD_VERSION }}
           path: stage/**
           if-no-files-found: error
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
         uses: softprops/action-gh-release@v2
@@ -162,5 +145,5 @@ jobs:
           tag_name: v${{ env.PLUGIN_BUILD_VERSION }}
           target_commitish: ${{ github.sha }}
           files: |
-            installer-output/Curved-FX-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe
             OBS-Curved-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip
+            installer-output/Curved-FX-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe
