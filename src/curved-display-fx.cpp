@@ -64,13 +64,13 @@ bool capture_preview_contour(obs_source_t *filter) {
     QWidget *preview=nullptr;
     for(QWidget *w:mainWindow->findChildren<QWidget*>())
         if(QString::fromLatin1(w->metaObject()->className())=="OBSQTDisplay"&&w->isVisible()){preview=w;break;}
-    if(!preview) {blog(LOG_WARNING,"[curved-display-fx] Could not locate the main OBS preview display");return false;}
+    if(!preview) {blog(LOG_WARNING,"[curved fx] Could not locate the main OBS preview display");return false;}
     // OBSQTDisplay is a native OpenGL-backed child widget. QWidget::grab()
     // can return only its Qt backing surface (black/garbled) rather than the
     // composited OpenGL preview. Capture the OBS main window from the screen
     // compositor, then crop the preview display's on-screen rectangle.
     QScreen *screen=preview->screen();
-    if(!screen) {blog(LOG_WARNING,"[curved-display-fx] OBS preview has no associated screen");return false;}
+    if(!screen) {blog(LOG_WARNING,"[curved fx] OBS preview has no associated screen");return false;}
     // Capture the desktop rather than the OBS top-level window. OBS' preview
     // is rendered through a native OpenGL child surface which may be omitted
     // when the top-level window alone is grabbed.
@@ -81,10 +81,10 @@ bool capture_preview_contour(obs_source_t *filter) {
                      qRound((previewGlobal.y()-screenOrigin.y())*dpr),
                      qRound(preview->width()*dpr),qRound(preview->height()*dpr));
     QPixmap desktopShot=screen->grabWindow(0);
-    if(desktopShot.isNull()) {blog(LOG_WARNING,"[curved-display-fx] Screen compositor could not capture desktop");return false;}
+    if(desktopShot.isNull()) {blog(LOG_WARNING,"[curved fx] Screen compositor could not capture desktop");return false;}
     QPixmap snapshot=desktopShot.copy(crop);
     if(snapshot.isNull()||snapshot.width()<2||snapshot.height()<2) {
-        blog(LOG_WARNING,"[curved-display-fx] Could not crop OBS preview from captured main window");
+        blog(LOG_WARNING,"[curved fx] Could not crop OBS preview from captured main window");
         return false;
     }
     QDialog dialog(mainWindow);
@@ -108,7 +108,7 @@ bool capture_preview_contour(obs_source_t *filter) {
         obs_data_set_double(s,y.c_str(),canvas->points[i].y());
     }
     obs_source_update(filter,s); obs_data_release(s);
-    blog(LOG_INFO,"[curved-display-fx] Captured %zu contour points from OBS preview snapshot",canvas->points.size());
+    blog(LOG_INFO,"[curved fx] Captured %zu contour points from OBS preview snapshot",canvas->points.size());
     return true;
 }
 struct CurvedDisplayFilter {
@@ -298,5 +298,5 @@ MODULE_EXPORT const char *obs_module_description(void){return "Curved FX - cylin
 bool obs_module_load(void){
     info.id="curved_display_fx_filter";info.type=OBS_SOURCE_TYPE_FILTER;info.output_flags=OBS_SOURCE_VIDEO|OBS_SOURCE_SRGB;
     info.get_name=filter_name;info.create=create;info.destroy=destroy;info.get_properties=properties;info.get_defaults=defaults;info.update=update;info.video_render=video_render;info.video_tick=video_tick;
-    obs_register_source(&info);blog(LOG_INFO,"[curved-display-fx] Filter registered (build %s)",PLUGIN_BUILD_VERSION);return true;
+    obs_register_source(&info);blog(LOG_INFO,"[curved fx] loaded version %s",PLUGIN_BUILD_VERSION);return true;
 }
