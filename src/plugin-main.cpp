@@ -272,30 +272,36 @@ double cubicBezierYAtX(double x, double y1, double y2, double x1, double x2){
 }
 Point mapCurvedPoint(const double h[8], double u, double v,
                      const std::array<double,4>& c,
-                     const std::array<double,4>& x,
-                     double sideLeft, double sideRight,
-                     double sideLeftY, double sideRightY,
-                     double horizontalDistortion){
-    // Vertical edge deformation: cubic Bezier curves with fixed endpoints.
+                     const std::array<double,4>& x){
+    // Vertical Bezier deformation controls the actual curved surface.
+    // Horizontal distribution is deliberately NOT applied to geometry.
     const double top = cubicBezierYAtX(u, c[0], c[1], x[0], x[1]);
     const double bottom = cubicBezierYAtX(u, c[2], c[3], x[2], x[3]);
     const double warpedV = v + (1.0 - v) * top + v * bottom;
+    return mapPoint(h, u, warpedV);
+}
 
-    // Each side handle creates a smooth, localized horizontal displacement.
-    // The envelope is zero at the top/bottom edges and peaks at the handle position.
-    const auto sideEnvelope = [](double value, double center) {
-        center = std::clamp(center, 0.12, 0.88);
-        const double edge = 4.0 * value * (1.0 - value);
-        const double atCenter = 4.0 * center * (1.0 - center);
-        const double d = (value - center) / 0.30;
-        return edge * std::exp(-0.5 * d * d) / std::max(atCenter, 0.05);
+double mapHorizontalTextureU(double u, double v,
+                             double sideLeft, double sideRight,
+                             double sideLeftY, double sideRightY,
+                             double distortion){
+    // Remap texture sampling, not mesh positions. This redistributes image
+    // content inside the unchanged crop/quad. The edge envelope guarantees
+    // texture coordinates remain exactly 0 and 1 at the left/right crop.
+    const auto gaussian = [](double value, double center, double sigma) {
+        const double d = (value - center) / sigma;
+        return std::exp(-0.5 * d * d);
     };
-    const double leftShift = sideLeft * horizontalDistortion * sideEnvelope(v, sideLeftY);
-    const double rightShift = sideRight * horizontalDistortion * sideEnvelope(v, sideRightY);
-    const double warpedU = u + (1.0 - u) * leftShift + u * rightShift;
-
-    // Both axes are warped in source space before the projective transform.
-    return mapPoint(h, warpedU, warpedV);
+    const double horizontalEdge = 4.0 * u * (1.0 - u);
+    const double verticalEdge = 4.0 * v * (1.0 - v);
+    const double leftInfluence = horizontalEdge * verticalEdge *
+        gaussian(u, 0.18, 0.22) * gaussian(v, sideLeftY, 0.30);
+    const double rightInfluence = horizontalEdge * verticalEdge *
+        gaussian(u, 0.82, 0.22) * gaussian(v, sideRightY, 0.30);
+    const double leftAmplitude = std::clamp(sideLeft * distortion * 0.35, -0.22, 0.22);
+    const double rightAmplitude = std::clamp(sideRight * distortion * 0.35, -0.22, 0.22);
+    return std::clamp(u + leftAmplitude * leftInfluence +
+                         rightAmplitude * rightInfluence, 0.0, 1.0);
 }
 void addVertex(double x,double y,double u,double v){
     gs_color(0xFFFFFFFF);
@@ -581,7 +587,12 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
             const auto emitVertex = [c](double u, double v, const Point &p,
                                        uint32_t width, uint32_t height) {
                 gs_color(0xFFFFFFFF);
-                const double texU=c->mirrorHorizontal ? 1.0-u : u;
+                // Horizontal distortion changes texture sampling only;
+                // destination geometry and crop bounds remain fixed.
+                const double distributedU = mapHorizontalTextureU(
+                    u, v, c->curveSideLeft, c->curveSideRight,
+                    c->curveSideLeftY, c->curveSideRightY, c->horizontalDistortion);
+                const double texU=c->mirrorHorizontal ? 1.0-distributedU : distributedU;
                 const double texV=c->mirrorVertical ? 1.0-v : v;
                 gs_texcoord((float)texU, (float)texV, 0);
                 gs_vertex2f((float)(p.x * width), (float)(p.y * height));
@@ -592,10 +603,10 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 for (int x = 0; x < subdivisions; ++x) {
                     const double u0 = (double)x / subdivisions;
                     const double u1 = (double)(x + 1) / subdivisions;
-                    const Point p00 = mapCurvedPoint(homography, u0, v0, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight, c->curveSideLeftY, c->curveSideRightY, c->horizontalDistortion);
-                    const Point p10 = mapCurvedPoint(homography, u1, v0, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight, c->curveSideLeftY, c->curveSideRightY, c->horizontalDistortion);
-                    const Point p11 = mapCurvedPoint(homography, u1, v1, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight, c->curveSideLeftY, c->curveSideRightY, c->horizontalDistortion);
-                    const Point p01 = mapCurvedPoint(homography, u0, v1, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight, c->curveSideLeftY, c->curveSideRightY, c->horizontalDistortion);
+                    const Point p00 = mapCurvedPoint(homography, u0, v0, c->curveOffsets, c->curvePositions);
+                    const Point p10 = mapCurvedPoint(homography, u1, v0, c->curveOffsets, c->curvePositions);
+                    const Point p11 = mapCurvedPoint(homography, u1, v1, c->curveOffsets, c->curvePositions);
+                    const Point p01 = mapCurvedPoint(homography, u0, v1, c->curveOffsets, c->curvePositions);
 
                     emitVertex(u0, v0, p00, aaWidth, aaHeight);
                     emitVertex(u1, v0, p10, aaWidth, aaHeight);
