@@ -16,6 +16,10 @@
 #include <QMutexLocker>
 #include <QEventLoop>
 #include <QTimer>
+#include <QFileDialog>
+#include <QMessageBox>
+#include <unordered_map>
+#include <cstdint>
 #include "curved-surface-geometry.hpp"
 #include <algorithm>
 #include <cmath>
@@ -142,6 +146,143 @@ bool capture_preview_contour(CurvedDisplayFilter *filter) {
          canvas->points.size(), captured.width(), captured.height());
     return true;
 }
+
+struct BoundaryEdge { int x1,y1,x2,y2; };
+static uint64_t point_key(int x,int y) {
+    return (uint64_t)(uint32_t)x | ((uint64_t)(uint32_t)y << 32);
+}
+static double contour_area(const std::vector<QPointF> &p) {
+    double a=0;
+    for(size_t i=0;i<p.size();++i) {
+        const auto &q=p[i], &r=p[(i+1)%p.size()];
+        a+=q.x()*r.y()-r.x()*q.y();
+    }
+    return a*0.5;
+}
+static bool extract_alpha_contour(const QImage &input,std::vector<QPointF> &result) {
+    result.clear();
+    if(input.isNull()||!input.hasAlphaChannel()||input.width()>4096||input.height()>4096)
+        return false;
+    const int w=input.width(),h=input.height();
+    QImage image=input.convertToFormat(QImage::Format_ARGB32);
+    const size_t count=(size_t)w*h;
+    std::vector<uint8_t> transparent(count,0),visited(count,0);
+    for(int y=0;y<h;++y) {
+        const QRgb *row=reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for(int x=0;x<w;++x) transparent[(size_t)y*w+x]=(qAlpha(row[x])<=24)?1:0;
+    }
+    std::vector<uint32_t> queue,largest;
+    queue.reserve(count/8);
+    for(size_t seed=0;seed<count;++seed) {
+        if(!transparent[seed]||visited[seed]) continue;
+        queue.clear(); queue.push_back((uint32_t)seed); visited[seed]=1;
+        for(size_t head=0;head<queue.size();++head) {
+            uint32_t i=queue[head]; int x=(int)(i%(uint32_t)w),y=(int)(i/(uint32_t)w);
+            const int nx[4]={x-1,x+1,x,x},ny[4]={y,y,y-1,y+1};
+            for(int d=0;d<4;++d) if(nx[d]>=0&&nx[d]<w&&ny[d]>=0&&ny[d]<h) {
+                size_t ni=(size_t)ny[d]*w+nx[d];
+                if(transparent[ni]&&!visited[ni]) {visited[ni]=1;queue.push_back((uint32_t)ni);}
+            }
+        }
+        if(queue.size()>largest.size()) largest=queue;
+    }
+    if(largest.size()<16) return false;
+    std::vector<uint8_t> selected(count,0);
+    for(uint32_t i:largest) selected[i]=1;
+    std::vector<BoundaryEdge> edges;
+    edges.reserve(largest.size()*2);
+    for(uint32_t i:largest) {
+        int x=(int)(i%(uint32_t)w),y=(int)(i/(uint32_t)w);
+        auto empty=[&](int nx,int ny){return nx<0||nx>=w||ny<0||ny>=h||!selected[(size_t)ny*w+nx];};
+        if(empty(x,y-1)) edges.push_back({x,y,x+1,y});
+        if(empty(x+1,y)) edges.push_back({x+1,y,x+1,y+1});
+        if(empty(x,y+1)) edges.push_back({x+1,y+1,x,y+1});
+        if(empty(x-1,y)) edges.push_back({x,y+1,x,y});
+    }
+    std::unordered_map<uint64_t,std::vector<size_t>> outgoing;
+    outgoing.reserve(edges.size());
+    for(size_t i=0;i<edges.size();++i) outgoing[point_key(edges[i].x1,edges[i].y1)].push_back(i);
+    std::vector<uint8_t> used(edges.size(),0);
+    std::vector<QPointF> best;
+    for(size_t seed=0;seed<edges.size();++seed) {
+        if(used[seed]) continue;
+        std::vector<QPointF> loop;
+        size_t current=seed;
+        const int startX=edges[seed].x1,startY=edges[seed].y1;
+        for(size_t guard=0;guard<=edges.size();++guard) {
+            if(used[current]) break;
+            used[current]=1;
+            const auto &e=edges[current];
+            loop.emplace_back(e.x1,e.y1);
+            if(e.x2==startX&&e.y2==startY) break;
+            auto it=outgoing.find(point_key(e.x2,e.y2));
+            if(it==outgoing.end()) {loop.clear();break;}
+            size_t next=edges.size();
+            for(size_t candidate:it->second) if(!used[candidate]) {next=candidate;break;}
+            if(next==edges.size()) {loop.clear();break;}
+            current=next;
+        }
+        if(loop.size()>=3&&std::abs(contour_area(loop))>std::abs(contour_area(best))) best=std::move(loop);
+    }
+    if(best.size()<3) return false;
+    // Uniform perimeter resampling bounds the polygon to the renderer's
+    // current 128-vertex triangulation limit while retaining the silhouette.
+    const size_t target=std::min<size_t>(128,best.size());
+    std::vector<double> cumulative(best.size()+1,0.0);
+    for(size_t i=0;i<best.size();++i) {
+        const auto &a=best[i],&b=best[(i+1)%best.size()];
+        cumulative[i+1]=cumulative[i]+std::hypot(b.x()-a.x(),b.y()-a.y());
+    }
+    const double perimeter=cumulative.back();
+    if(perimeter<1.0) return false;
+    result.reserve(target);
+    size_t edge=0;
+    for(size_t k=0;k<target;++k) {
+        double d=perimeter*(double)k/(double)target;
+        while(edge+1<best.size()&&cumulative[edge+1]<d) ++edge;
+        const auto &a=best[edge],&b=best[(edge+1)%best.size()];
+        double len=cumulative[edge+1]-cumulative[edge];
+        double t=len>0?(d-cumulative[edge])/len:0;
+        result.emplace_back((a.x()+(b.x()-a.x())*t)/w,(a.y()+(b.y()-a.y())*t)/h);
+    }
+    return result.size()>=3;
+}
+bool import_png_template(obs_properties_t*,obs_property_t*,void *data) {
+    auto *filter=static_cast<CurvedDisplayFilter*>(data);
+    if(!filter||!filter->source) return false;
+    QWidget *parent=static_cast<QWidget*>(obs_frontend_get_main_window());
+    const QString file=QFileDialog::getOpenFileName(parent,"Import transparent studio template",QString(),"PNG images (*.png)");
+    if(file.isEmpty()) return false;
+    QImage image(file);
+    if(image.isNull()) {
+        QMessageBox::warning(parent,"Curved FX","The selected PNG could not be loaded.");
+        return false;
+    }
+    if(!image.hasAlphaChannel()) {
+        QMessageBox::warning(parent,"Curved FX","This PNG has no alpha channel. The LED opening must be transparent.");
+        return false;
+    }
+    std::vector<QPointF> contour;
+    if(!extract_alpha_contour(image,contour)) {
+        QMessageBox::warning(parent,"Curved FX","No usable transparent region was found. The largest transparent region must contain at least 16 pixels; maximum image size is 4096 x 4096.");
+        return false;
+    }
+    obs_data_t *settings=obs_source_get_settings(filter->source);
+    obs_data_set_int(settings,"contour_count",(long long)contour.size());
+    for(size_t i=0;i<contour.size();++i) {
+        const std::string x="contour_"+std::to_string(i)+"_x";
+        const std::string y="contour_"+std::to_string(i)+"_y";
+        obs_data_set_double(settings,x.c_str(),contour[i].x());
+        obs_data_set_double(settings,y.c_str(),contour[i].y());
+    }
+    obs_source_update(filter->source,settings);
+    obs_data_release(settings);
+    blog(LOG_INFO,"[curved fx] Imported PNG template '%s': %zu contour points from %dx%d alpha mask",
+         file.toUtf8().constData(),contour.size(),image.width(),image.height());
+    QMessageBox::information(parent,"Curved FX",QString("Template imported.\\nDetected %1 contour points from %2 x %3 pixels.").arg(contour.size()).arg(image.width()).arg(image.height()));
+    return true;
+}
+
 const char *filter_name(void*) { return "Curved FX"; }
 void load(CurvedDisplayFilter *c, obs_data_t *s) {
     using namespace curved_display::geometry;
@@ -171,6 +312,7 @@ void update(void *data,obs_data_t *s){load((CurvedDisplayFilter*)data,s);}
 bool start_capture(obs_properties_t*,obs_property_t*,void *data){auto *c=(CurvedDisplayFilter*)data;if(!c||!c->source)return false;return capture_preview_contour(c);}
 obs_properties_t *properties(void *data) {
     auto *p=obs_properties_create();
+    obs_properties_add_button2(p,"import_template","Import PNG Studio Template (transparent LED area)",import_png_template,data);
     obs_properties_add_button2(p,"capture_target","Capture Target Contour (left-click points, right-click finish)",start_capture,data);
     obs_properties_add_float_slider(p,"horizontal_scale","Horizontal Scale (%)",50,150,1);
     const char *names[]={"top","right","bottom","left"};
