@@ -9,6 +9,7 @@
 #include <QListWidget>
 
 #include <array>
+#include <QString>
 #include <mutex>
 
 #include <obs.h>
@@ -61,6 +62,9 @@ private:
     int draggingBezier = -1;
     double dragStartBezierValue = 0.0;
     double dragStartBezierX = 0.0;
+    std::array<double,8> dragStartCurveState{};
+    QString dragStartParentName;
+    QString dragStartFilterName;
     int draggingEdge = -1;
     bool draggingWhole = false;
     std::array<double, 8> dragStartCorners{};

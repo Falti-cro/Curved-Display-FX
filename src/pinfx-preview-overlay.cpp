@@ -26,6 +26,10 @@
 #include <QPlatformSurfaceEvent>
 #include <QWindow>
 #include <QListWidget>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <windows.h>
 
 #include <algorithm>
 #include <array>
@@ -45,6 +49,39 @@ constexpr double kPreviewFrameThickness = 2.0;
 
 struct Corner { double x, y; };
 using Corners = std::array<Corner, 4>;
+using CurveState = std::array<double, 8>;
+using AddUndoFn = void (*)(const char*, void(*)(const char*), void(*)(const char*), const char*, const char*, bool);
+static CurveState readCurveState(obs_source_t *f) {
+ CurveState v{}; if(!f)return v; obs_data_t *s=obs_source_get_settings(f);
+ const char *yk[4]={"curve_top_1","curve_top_2","curve_bottom_1","curve_bottom_2"};
+ const char *xk[4]={"curve_top_1_x","curve_top_2_x","curve_bottom_1_x","curve_bottom_2_x"};
+ for(int i=0;i<4;i++){v[i]=obs_data_get_double(s,yk[i]);v[i+4]=obs_data_get_double(s,xk[i]);}
+ obs_data_release(s); return v;
+}
+static QByteArray curveUndoJson(const QString &p,const QString &f,const CurveState &v) {
+ QJsonObject o; o.insert("parent",p); o.insert("filter",f); QJsonArray a;
+ for(double x:v)a.append(x); o.insert("v",a); return QJsonDocument(o).toJson(QJsonDocument::Compact);
+}
+static void applyCurveUndo(const char *data) {
+ QJsonDocument d=QJsonDocument::fromJson(QByteArray(data?data:"")); if(!d.isObject())return;
+ QJsonObject o=d.object(); QString pn=o.value("parent").toString(),fn=o.value("filter").toString(); QJsonArray a=o.value("v").toArray();
+ if(pn.isEmpty()||fn.isEmpty()||a.size()!=8)return;
+ obs_source_t *p=obs_get_source_by_name(pn.toUtf8().constData()); if(!p)return;
+ obs_source_t *f=obs_source_get_filter_by_name(p,fn.toUtf8().constData());
+ if(f){obs_data_t *s=obs_source_get_settings(f);
+ const char *yk[4]={"curve_top_1","curve_top_2","curve_bottom_1","curve_bottom_2"};
+ const char *xk[4]={"curve_top_1_x","curve_top_2_x","curve_bottom_1_x","curve_bottom_2_x"};
+ for(int i=0;i<4;i++){obs_data_set_double(s,yk[i],a[i].toDouble());obs_data_set_double(s,xk[i],a[i+4].toDouble());}
+ obs_source_update(f,s);obs_data_release(s);obs_source_release(f);} obs_source_release(p);
+}
+static void curveUndo(const char *d){applyCurveUndo(d);}
+static void curveRedo(const char *d){applyCurveUndo(d);}
+static void addCurveUndo(const QString &p,const QString &f,const CurveState &before,const CurveState &after) {
+ HMODULE m=GetModuleHandleW(L"obs-frontend-api.dll"); if(!m)return;
+ auto fn=reinterpret_cast<AddUndoFn>(GetProcAddress(m,"obs_frontend_add_undo_redo_action")); if(!fn)return;
+ QByteArray u=curveUndoJson(p,f,before),r=curveUndoJson(p,f,after); if(u==r)return;
+ fn("Curved FX: Bezier Handle",curveUndo,curveRedo,u.constData(),r.constData(),false);
+}
 
 Corners readCorners(obs_source_t *filter)
 {
@@ -877,6 +914,11 @@ void PinFXPreviewOverlay::tick()
         selectionChanged = filterSelected != selected;
         filterSelected = selected;
         if (selectionChanged && !selected) {
+            if (draggingBezier >= 0) {
+                obs_source_t *f=nullptr;
+                { std::lock_guard<std::mutex> lock(stateMutex); if(filterSource) f=obs_weak_source_get_source(filterSource); }
+                if(f){ addCurveUndo(dragStartParentName,dragStartFilterName,dragStartCurveState,readCurveState(f)); obs_source_release(f); }
+            }
             draggingCorner = -1;
             draggingEdge = -1;
             draggingBezier = -1;
@@ -1277,6 +1319,9 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             draggingBezier=curveHit; draggingCorner=-1; draggingEdge=-1; draggingWhole=false;
             dragStartBezierValue=curveValues[curveHit];
             dragStartBezierX=curveXValues[curveHit];
+            dragStartCurveState=readCurveState(filter);
+            dragStartParentName=QString::fromUtf8(obs_source_get_name(source));
+            dragStartFilterName=QString::fromUtf8(obs_source_get_name(filter));
             dragStartX=px; dragStartY=py;
             displayWidget->setCursor(Qt::SizeVerCursor); displayWidget->grabMouse();
             obs_source_release(source); obs_source_release(filter); mouse->accept(); return true;
