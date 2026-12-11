@@ -94,7 +94,7 @@ jobs:
           New-Item -ItemType Directory -Force obs-sdk/deps | Out-Null
           Copy-Item obs-source/deps/w32-pthreads obs-sdk/deps/w32-pthreads -Recurse -Force
           New-Item -ItemType Directory -Force obs-sdk/UI | Out-Null
-          Copy-Item obs-source/UI obs-sdk/UI -Recurse -Force
+          Copy-Item -Path 'obs-source/UI/*' -Destination 'obs-sdk/UI' -Recurse -Force
       - name: Build OBS 28 SDK
         if: steps.obs-sdk-cache.outputs.cache-hit != 'true'
         shell: pwsh
