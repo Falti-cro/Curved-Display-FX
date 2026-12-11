@@ -379,32 +379,65 @@ void mesh(CurvedDisplayFilter *c,uint32_t w,uint32_t h,const char *tech) {
     UNUSED_PARAMETER(c); UNUSED_PARAMETER(w); UNUSED_PARAMETER(h); UNUSED_PARAMETER(tech);
 }
 void draw(CurvedDisplayFilter *c,uint32_t w,uint32_t h) {
- gs_texture_t *src=gs_texrender_get_texture(c->capture);if(!src)return;
- auto *e=obs_get_base_effect(OBS_EFFECT_DEFAULT);auto *image=gs_effect_get_param_by_name(e,"image");
- float mult=1;const char *tech=technique(gs_get_color_space(),c->space,&mult);
- std::vector<curved_display::geometry::Vec2> contour;std::vector<unsigned> indices;
- obs_data_t *settings=obs_source_get_settings(c->source);int n=(int)obs_data_get_int(settings,"contour_count");n=std::clamp(n,0,128);
- double minX=1,minY=1,maxX=0,maxY=0;
- for(int i=0;i<n;i++){std::string kx="contour_"+std::to_string(i)+"_x",ky="contour_"+std::to_string(i)+"_y";curved_display::geometry::Vec2 p{obs_data_get_double(settings,kx.c_str()),obs_data_get_double(settings,ky.c_str())};contour.push_back(p);minX=std::min(minX,p.x);minY=std::min(minY,p.y);maxX=std::max(maxX,p.x);maxY=std::max(maxY,p.y);}
- obs_data_release(settings);
- const bool mapped=contour.size()>=3&&curved_display::geometry::triangulate(contour,indices)&&maxX-minX>1e-6&&maxY-minY>1e-6;
- const double scale=std::clamp((double)c->horizontalScale/100.0,0.5,1.5);
- auto render=[&](uint32_t ow,uint32_t oh){
-  gs_effect_set_texture_srgb(image,src);gs_effect_set_float(gs_effect_get_param_by_name(e,"multiplier"),mult);
-  while(gs_effect_loop(e,tech)){
-   if(!mapped){gs_draw_sprite(src,0,ow,oh);continue;}
-   gs_render_start(true);
-   for(unsigned idx:indices){const auto &p=contour[idx];double u=(p.x-minX)/(maxX-minX),v=(p.y-minY)/(maxY-minY);double x=0.5+(p.x-0.5)*scale;gs_color(0xFFFFFFFF);gs_texcoord((float)u,(float)v,0);gs_vertex2f((float)(x*ow),(float)(p.y*oh));}
-   gs_render_stop(GS_TRIS);
-  }
- };
- const auto current=gs_get_color_space();const auto fmt=gs_get_format_from_space(current);constexpr uint32_t aaScale=4;uint32_t aw=w*aaScale,ah=h*aaScale;
- if(!c->aa||gs_texrender_get_format(c->aa)!=fmt){if(c->aa)gs_texrender_destroy(c->aa);c->aa=gs_texrender_create(fmt,GS_ZS_NONE);}else gs_texrender_reset(c->aa);
- if(c->aa&&gs_texrender_begin_with_color_space(c->aa,aw,ah,current)){
-  gs_viewport_push();gs_projection_push();gs_matrix_push();gs_set_viewport(0,0,(int)aw,(int)ah);gs_ortho(0,(float)aw,0,(float)ah,-100,100);struct vec4 clear;vec4_zero(&clear);gs_clear(GS_CLEAR_COLOR,&clear,0,0);bool old=gs_framebuffer_srgb_enabled();gs_enable_framebuffer_srgb(true);gs_blend_state_push();gs_blend_function_separate(GS_BLEND_ONE,GS_BLEND_INVSRCALPHA,GS_BLEND_ONE,GS_BLEND_INVSRCALPHA);render(aw,ah);gs_blend_state_pop();gs_matrix_pop();gs_projection_pop();gs_viewport_pop();gs_texrender_end(c->aa);gs_enable_framebuffer_srgb(old);
-  auto *tex=gs_texrender_get_texture(c->aa);if(tex){gs_effect_set_texture_srgb(image,tex);gs_effect_set_float(gs_effect_get_param_by_name(e,"multiplier"),1.0f);gs_sampler_info si{};si.filter=GS_FILTER_LINEAR;si.address_u=GS_ADDRESS_CLAMP;si.address_v=GS_ADDRESS_CLAMP;auto *sampler=gs_samplerstate_create(&si);if(sampler)gs_effect_set_next_sampler(image,sampler);bool prev=gs_framebuffer_srgb_enabled();gs_enable_framebuffer_srgb(true);while(gs_effect_loop(e,"Draw"))gs_draw_sprite(tex,0,w,h);if(sampler)gs_samplerstate_destroy(sampler);gs_enable_framebuffer_srgb(prev);return;}
- }
- gs_viewport_push();gs_projection_push();gs_matrix_push();gs_ortho(0,(float)w,0,(float)h,-100,100);render(w,h);gs_matrix_pop();gs_projection_pop();gs_viewport_pop();
+    gs_texture_t *src=gs_texrender_get_texture(c->capture); if(!src) return;
+    auto *effect=obs_get_base_effect(OBS_EFFECT_DEFAULT);
+    auto *image=gs_effect_get_param_by_name(effect,"image");
+    float multiplier=1.0f; const char *tech=technique(gs_get_color_space(),c->space,&multiplier);
+    const auto surface=make_surface(c,w,h);
+    constexpr unsigned divisions=48;
+    const double scale=std::clamp((double)c->horizontalScale/100.0,0.5,1.5);
+    auto emit=[&](double u,double v) {
+        curved_display::geometry::Vec2 p{u,v};
+        if(!curved_display::geometry::evaluate(surface,u,v,p)) p={u,v};
+        p.x=0.5+(p.x-0.5)*scale;
+        gs_color(0xFFFFFFFF); gs_texcoord((float)u,(float)v,0);
+        gs_vertex2f((float)(p.x*w),(float)(p.y*h));
+    };
+    auto render=[&]() {
+        gs_effect_set_texture_srgb(image,src);
+        gs_effect_set_float(gs_effect_get_param_by_name(effect,"multiplier"),multiplier);
+        while(gs_effect_loop(effect,tech)) {
+            gs_render_start(true);
+            for(unsigned y=0;y<divisions;++y) for(unsigned x=0;x<divisions;++x) {
+                const double u0=(double)x/divisions,u1=(double)(x+1)/divisions;
+                const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
+                // Full source UV range is mapped onto the curved Coons patch.
+                emit(u0,v0); emit(u1,v0); emit(u1,v1);
+                emit(u0,v0); emit(u1,v1); emit(u0,v1);
+            }
+            gs_render_stop(GS_TRIS);
+        }
+    };
+    const auto current=gs_get_color_space(); const auto format=gs_get_format_from_space(current);
+    constexpr uint32_t aaScale=2; const uint32_t aw=w*aaScale,ah=h*aaScale;
+    if(!c->aa||gs_texrender_get_format(c->aa)!=format) {
+        if(c->aa) gs_texrender_destroy(c->aa);
+        c->aa=gs_texrender_create(format,GS_ZS_NONE);
+    } else gs_texrender_reset(c->aa);
+    if(c->aa&&gs_texrender_begin_with_color_space(c->aa,aw,ah,current)) {
+        gs_viewport_push(); gs_projection_push(); gs_matrix_push();
+        gs_set_viewport(0,0,(int)aw,(int)ah); gs_ortho(0,(float)aw,0,(float)ah,-100,100);
+        struct vec4 clear; vec4_zero(&clear); gs_clear(GS_CLEAR_COLOR,&clear,0,0);
+        const bool oldSrgb=gs_framebuffer_srgb_enabled(); gs_enable_framebuffer_srgb(true);
+        gs_blend_state_push();
+        gs_blend_function_separate(GS_BLEND_ONE,GS_BLEND_INVSRCALPHA,GS_BLEND_ONE,GS_BLEND_INVSRCALPHA);
+        render(); gs_blend_state_pop();
+        gs_matrix_pop(); gs_projection_pop(); gs_viewport_pop(); gs_texrender_end(c->aa);
+        gs_enable_framebuffer_srgb(oldSrgb);
+        auto *texture=gs_texrender_get_texture(c->aa);
+        if(texture) {
+            gs_effect_set_texture_srgb(image,texture);
+            gs_effect_set_float(gs_effect_get_param_by_name(effect,"multiplier"),1.0f);
+            gs_sampler_info si{}; si.filter=GS_FILTER_LINEAR; si.address_u=GS_ADDRESS_CLAMP; si.address_v=GS_ADDRESS_CLAMP;
+            auto *sampler=gs_samplerstate_create(&si); if(sampler) gs_effect_set_next_sampler(image,sampler);
+            const bool previous=gs_framebuffer_srgb_enabled(); gs_enable_framebuffer_srgb(true);
+            while(gs_effect_loop(effect,"Draw")) gs_draw_sprite(texture,0,w,h);
+            if(sampler) gs_samplerstate_destroy(sampler); gs_enable_framebuffer_srgb(previous); return;
+        }
+    }
+    gs_viewport_push(); gs_projection_push(); gs_matrix_push();
+    gs_ortho(0,(float)w,0,(float)h,-100,100); render();
+    gs_matrix_pop(); gs_projection_pop(); gs_viewport_pop();
 }
 void video_render(void *data,gs_effect_t *effect) {
     UNUSED_PARAMETER(effect);auto *c=(CurvedDisplayFilter*)data;
