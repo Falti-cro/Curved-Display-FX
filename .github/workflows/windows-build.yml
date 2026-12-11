@@ -44,20 +44,9 @@ jobs:
           }
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid product version: $version" }
           "PLUGIN_BUILD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Restore OBS source checkout cache
-        id: obs-source-cache
-        uses: actions/cache@v5
-        with:
-          path: obs-sdk
-          key: obs28-source-28.1.2-windows-2022-v1
-      - name: Checkout OBS Studio 28.1.2
-        if: steps.obs-source-cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v5
-        with:
-          repository: obsproject/obs-studio
-          ref: 28.1.2
-          path: obs-sdk
-          submodules: recursive
+      # Keep the large OBS source checkout out of the cache. The compiled SDK
+      # cache is sufficient for normal builds; only three small header trees
+      # are checked out when that SDK cache is available.
       - name: Restore OBS SDK and Windows dependency cache
         id: obs-sdk-cache
         uses: actions/cache@v5
@@ -66,6 +55,46 @@ jobs:
             obs-sdk/build64
             obs-build-dependencies
           key: obs28-windows-2022-msvc-sdk-v1
+      - name: Checkout OBS Studio 28.1.2 (full source for SDK build)
+        if: steps.obs-sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: obsproject/obs-studio
+          ref: 28.1.2
+          path: obs-sdk
+          submodules: recursive
+      - name: Restore minimal OBS header cache
+        if: steps.obs-sdk-cache.outputs.cache-hit == 'true'
+        id: obs-headers-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            obs-source/libobs
+            obs-source/deps/w32-pthreads
+            obs-source/UI/obs-frontend-api
+          key: obs28-headers-28.1.2-windows-2022-v1
+      - name: Checkout only required OBS headers
+        if: steps.obs-sdk-cache.outputs.cache-hit == 'true' && steps.obs-headers-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: obsproject/obs-studio
+          ref: 28.1.2
+          path: obs-source
+          sparse-checkout: |
+            libobs
+            deps/w32-pthreads
+            UI/obs-frontend-api
+          sparse-checkout-cone-mode: true
+      - name: Copy cached OBS headers into SDK layout
+        if: steps.obs-sdk-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force obs-sdk | Out-Null
+          Copy-Item obs-source/libobs obs-sdk/libobs -Recurse -Force
+          New-Item -ItemType Directory -Force obs-sdk/deps | Out-Null
+          Copy-Item obs-source/deps/w32-pthreads obs-sdk/deps/w32-pthreads -Recurse -Force
+          New-Item -ItemType Directory -Force obs-sdk/UI | Out-Null
+          Copy-Item obs-source/UI/obs-frontend-api obs-sdk/UI/obs-frontend-api -Recurse -Force
       - name: Build OBS 28 SDK
         if: steps.obs-sdk-cache.outputs.cache-hit != 'true'
         shell: pwsh
