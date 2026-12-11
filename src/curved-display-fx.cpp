@@ -76,6 +76,9 @@ struct CurvedDisplayFilter {
     QMutex snapshotMutex;
     QImage captureSnapshot;
     float horizontalScale=100.0f;
+    std::vector<curved_display::geometry::Vec2> importedVertices;
+    std::vector<curved_display::geometry::Vec2> importedUvs;
+    std::vector<unsigned> importedIndices;
     curved_display::geometry::Surface surface=curved_display::geometry::flat_rectangle();
 };
 
@@ -269,6 +272,7 @@ bool import_png_template(obs_properties_t*,obs_property_t*,void *data) {
     }
     obs_data_t *settings=obs_source_get_settings(filter->source);
     obs_data_set_int(settings,"contour_count",(long long)contour.size());
+    obs_data_set_bool(settings,"template_imported",true);
     for(size_t i=0;i<contour.size();++i) {
         const std::string x="contour_"+std::to_string(i)+"_x";
         const std::string y="contour_"+std::to_string(i)+"_y";
@@ -299,6 +303,47 @@ void load(CurvedDisplayFilter *c, obs_data_t *s) {
         curves[i]->p2={read("_p2_x"),read("_p2_y")};
     }
     c->surface=surface;
+    c->importedVertices.clear();
+    c->importedUvs.clear();
+    c->importedIndices.clear();
+    const long long count=obs_data_get_int(s,"contour_count");
+    if(obs_data_get_bool(s,"template_imported") && count>=3 && count<=128) {
+        c->importedVertices.reserve((size_t)count);
+        for(long long i=0;i<count;++i) {
+            const std::string xKey="contour_"+std::to_string(i)+"_x";
+            const std::string yKey="contour_"+std::to_string(i)+"_y";
+            curved_display::geometry::Vec2 point{
+                obs_data_get_double(s,xKey.c_str()),
+                obs_data_get_double(s,yKey.c_str())
+            };
+            if(!curved_display::geometry::finite(point) ||
+               point.x<0.0 || point.x>1.0 || point.y<0.0 || point.y>1.0) {
+                c->importedVertices.clear();
+                break;
+            }
+            c->importedVertices.push_back(point);
+        }
+        if(c->importedVertices.size()==(size_t)count) {
+            double minX=1.0,minY=1.0,maxX=0.0,maxY=0.0;
+            for(const auto &point:c->importedVertices) {
+                minX=std::min(minX,point.x); minY=std::min(minY,point.y);
+                maxX=std::max(maxX,point.x); maxY=std::max(maxY,point.y);
+            }
+            if(maxX-minX>1e-8 && maxY-minY>1e-8) {
+                c->importedUvs.reserve(c->importedVertices.size());
+                for(const auto &point:c->importedVertices)
+                    c->importedUvs.push_back({(point.x-minX)/(maxX-minX),
+                                              (point.y-minY)/(maxY-minY)});
+                if(!curved_display::geometry::triangulate(c->importedVertices,c->importedIndices)) {
+                    c->importedVertices.clear();
+                    c->importedUvs.clear();
+                    c->importedIndices.clear();
+                }
+            } else {
+                c->importedVertices.clear();
+            }
+        }
+    }
 }
 void *create(obs_data_t *s, obs_source_t *source) {
     auto *c=new CurvedDisplayFilter; c->source=source; load(c,s); return c;
@@ -398,6 +443,19 @@ void draw(CurvedDisplayFilter *c,uint32_t w,uint32_t h) {
         gs_effect_set_float(gs_effect_get_param_by_name(effect,"multiplier"),multiplier);
         while(gs_effect_loop(effect,tech)) {
             gs_render_start(true);
+            if(c->importedIndices.size()>=3 &&
+               c->importedUvs.size()==c->importedVertices.size()) {
+                for(unsigned index:c->importedIndices) {
+                    const auto &p=c->importedVertices[index];
+                    const auto &uv=c->importedUvs[index];
+                    const double px=0.5+(p.x-0.5)*scale;
+                    gs_color(0xFFFFFFFF);
+                    gs_texcoord((float)uv.x,(float)uv.y,0);
+                    gs_vertex2f((float)(px*w),(float)(p.y*h));
+                }
+                gs_render_stop(GS_TRIS);
+                continue;
+            }
             for(unsigned y=0;y<divisions;++y) for(unsigned x=0;x<divisions;++x) {
                 const double u0=(double)x/divisions,u1=(double)(x+1)/divisions;
                 const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
