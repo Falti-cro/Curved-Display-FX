@@ -1142,16 +1142,7 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         vec4_set(&color, 0.15f, 0.82f, 1.0f, 1.0f);
         drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : bezierHandles) triangleHandle(p, 5.5, true); });
 
-        // Horizontal side handles: cyan triangles centred on the left and
-        // right edges, offset horizontally by their current deformation.
-        const Vec2 sideHandles[2] = {
-            {points[0].x + 18.0 + sideCurve[0]*r.w, points[0].y+(points[3].y-points[0].y)*sideCurveY[0]},
-            {points[1].x - 18.0 + sideCurve[1]*r.w, points[1].y+(points[2].y-points[1].y)*sideCurveY[1]}
-        };
-        vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
-        drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : sideHandles) triangleHandle(p, 8.0, true); });
-        vec4_set(&color, 0.15f, 0.82f, 1.0f, 1.0f);
-        drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : sideHandles) triangleHandle(p, 5.5, true); });
+
     }
     gs_blend_state_pop();
     gs_matrix_pop();
@@ -1282,18 +1273,12 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         };
         int curveHit=-1; best=12.0*dpr*12.0*dpr;
         for(int i=0;i<4;++i){const double dx=curveHandlePoints[i].x-px,dy=curveHandlePoints[i].y-py,dist=dx*dx+dy*dy;if(dist<best){best=dist;curveHit=i;}}
-        const Vec2 sideHandlePoints[2] = {
-            {visibleCorners[0].x+18.0+sideCurveValues[0]*r.w,visibleCorners[0].y+(visibleCorners[3].y-visibleCorners[0].y)*sideCurveYValues[0]},
-            {visibleCorners[1].x-18.0+sideCurveValues[1]*r.w,visibleCorners[1].y+(visibleCorners[2].y-visibleCorners[1].y)*sideCurveYValues[1]}
-        };
-        int sideHit=-1; best=12.0*dpr*12.0*dpr;
-        for(int i=0;i<2;++i){const double dx=sideHandlePoints[i].x-px,dy=sideHandlePoints[i].y-py,dist=dx*dx+dy*dy;if(dist<best){best=dist;sideHit=i;}}
-        if(curveHit>=0 || sideHit>=0){
-            draggingBezier=curveHit>=0?curveHit:4+sideHit; draggingCorner=-1; draggingEdge=-1; draggingWhole=false;
-            dragStartBezierValue=curveHit>=0?curveValues[curveHit]:sideCurveValues[sideHit];
-            dragStartBezierX=curveHit>=0?curveXValues[curveHit]:sideCurveYValues[sideHit];
+        if(curveHit>=0){
+            draggingBezier=curveHit; draggingCorner=-1; draggingEdge=-1; draggingWhole=false;
+            dragStartBezierValue=curveValues[curveHit];
+            dragStartBezierX=curveXValues[curveHit];
             dragStartX=px; dragStartY=py;
-            displayWidget->setCursor(curveHit>=0?Qt::SizeVerCursor:Qt::SizeHorCursor); displayWidget->grabMouse();
+            displayWidget->setCursor(Qt::SizeVerCursor); displayWidget->grabMouse();
             obs_source_release(source); obs_source_release(filter); mouse->accept(); return true;
         }
 
@@ -1406,13 +1391,6 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 const double constrainedX=draggingBezier%2==0?std::min(candidateX,mateX-0.05):std::max(candidateX,mateX+0.05);
                 obs_data_set_double(settings,keys[draggingBezier],value);
                 obs_data_set_double(settings,xKeys[draggingBezier],std::clamp(constrainedX,minX,maxX));
-            } else {
-                const char *sideKey=draggingBezier==4?"curve_side_left":"curve_side_right";
-                const char *sideYKey=draggingBezier==4?"curve_side_left_y":"curve_side_right_y";
-                const double value=std::clamp(dragStartBezierValue+deltaX,-0.45,0.45);
-                const double position=std::clamp(dragStartBezierX+deltaY,0.12,0.88);
-                obs_data_set_double(settings,sideKey,value);
-                obs_data_set_double(settings,sideYKey,position);
             }
             obs_source_update(filter,settings); obs_data_release(settings); obs_source_release(filter);
         }

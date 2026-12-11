@@ -281,27 +281,15 @@ Point mapCurvedPoint(const double h[8], double u, double v,
     return mapPoint(h, u, warpedV);
 }
 
-double mapHorizontalTextureU(double u, double v,
-                             double sideLeft, double sideRight,
-                             double sideLeftY, double sideRightY,
-                             double distortion){
-    // Remap texture sampling, not mesh positions. This redistributes image
-    // content inside the unchanged crop/quad. The edge envelope guarantees
-    // texture coordinates remain exactly 0 and 1 at the left/right crop.
-    const auto gaussian = [](double value, double center, double sigma) {
-        const double d = (value - center) / sigma;
-        return std::exp(-0.5 * d * d);
-    };
-    const double horizontalEdge = 4.0 * u * (1.0 - u);
-    const double verticalEdge = 4.0 * v * (1.0 - v);
-    const double leftInfluence = horizontalEdge * verticalEdge *
-        gaussian(u, 0.18, 0.22) * gaussian(v, sideLeftY, 0.30);
-    const double rightInfluence = horizontalEdge * verticalEdge *
-        gaussian(u, 0.82, 0.22) * gaussian(v, sideRightY, 0.30);
-    const double leftAmplitude = std::clamp(sideLeft * distortion * 0.35, -0.22, 0.22);
-    const double rightAmplitude = std::clamp(sideRight * distortion * 0.35, -0.22, 0.22);
-    return std::clamp(u + leftAmplitude * leftInfluence +
-                         rightAmplitude * rightInfluence, 0.0, 1.0);
+double mapHorizontalTextureU(double u, double distortion){
+    // Global, monotonic horizontal remapping. Both endpoints stay fixed, so
+    // the crop/quad never changes; the full image width is redistributed.
+    // 0.0 = favour the left side, 1.0 = neutral, 2.0 = favour the right side.
+    const double strength = std::clamp(distortion, 0.0, 2.0);
+    const double k = (strength - 1.0) * 6.0;
+    if (std::abs(k) < 1e-6)
+        return u;
+    return std::clamp(std::expm1(k * u) / std::expm1(k), 0.0, 1.0);
 }
 void addVertex(double x,double y,double u,double v){
     gs_color(0xFFFFFFFF);
@@ -589,9 +577,7 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 gs_color(0xFFFFFFFF);
                 // Horizontal distortion changes texture sampling only;
                 // destination geometry and crop bounds remain fixed.
-                const double distributedU = mapHorizontalTextureU(
-                    u, v, c->curveSideLeft, c->curveSideRight,
-                    c->curveSideLeftY, c->curveSideRightY, c->horizontalDistortion);
+                const double distributedU = mapHorizontalTextureU(u, c->horizontalDistortion);
                 const double texU=c->mirrorHorizontal ? 1.0-distributedU : distributedU;
                 const double texV=c->mirrorVertical ? 1.0-v : v;
                 gs_texcoord((float)texU, (float)texV, 0);
@@ -695,7 +681,8 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 const Point p01 = mapPoint(homography, u0, v1);
                 const auto emitVertex = [c](double u, double v, const Point &p, uint32_t width, uint32_t height) {
                     gs_color(0xFFFFFFFF);
-                    const double texU=c->mirrorHorizontal ? 1.0-u : u;
+                    const double distributedU = mapHorizontalTextureU(u, c->horizontalDistortion);
+                    const double texU=c->mirrorHorizontal ? 1.0-distributedU : distributedU;
                     const double texV=c->mirrorVertical ? 1.0-v : v;
                     gs_texcoord((float)texU, (float)texV, 0);
                     gs_vertex2f((float)(p.x * width), (float)(p.y * height));
