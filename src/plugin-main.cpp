@@ -256,16 +256,35 @@ double cubicBezierYAtX(double x, double y1, double y2, double x1, double x2){
 }
 Point mapCurvedPoint(const double h[8], double u, double v,
                      const std::array<double,4>& c,
-                     const std::array<double,4>& x){
+                     const std::array<double,4>& x,
+                     double zoom, double rotation,
+                     double sourceWidth, double sourceHeight){
     Point p=mapPoint(h,u,v);
-    // The complete left and right boundaries are fixed. In particular, all
-    // four corner vertices are returned directly from the homography without
-    // any Bezier arithmetic or floating-point approximation.
-    if (u <= 0.0 || u >= 1.0)
+
+    // The texture has already been zoomed/rotated before it reaches this mesh.
+    // Recover coordinates in the original image so the Bezier deformation is
+    // anchored to the four *visible image corners*, not the texture canvas.
+    const double z=std::max(zoom,1.0e-6);
+    const double angle=rotation*0.017453292519943295;
+    const double cs=std::cos(angle), sn=std::sin(angle);
+    const double rotatedWidth=z*(std::abs(cs)*sourceWidth+std::abs(sn)*sourceHeight);
+    const double rotatedHeight=z*(std::abs(sn)*sourceWidth+std::abs(cs)*sourceHeight);
+    const double fit=std::min({1.0,sourceWidth/std::max(rotatedWidth,1.0),
+                                  sourceHeight/std::max(rotatedHeight,1.0)});
+    const double px=(u-0.5)*sourceWidth;
+    const double py=(v-0.5)*sourceHeight;
+    const double localX=0.5+(cs*px+sn*py)/(fit*z*sourceWidth);
+    const double localY=0.5+(-sn*px+cs*py)/(fit*z*sourceHeight);
+
+    // Outside the actual transformed image there is only transparent padding.
+    // Do not bend it. At all four image corners the Bezier displacement is
+    // exactly zero, independent of zoom and rotation.
+    if (localX<=0.0 || localX>=1.0 || localY<=0.0 || localY>=1.0)
         return p;
-    const double top=cubicBezierYAtX(u,c[0],c[1],x[0],x[1]);
-    const double bottom=cubicBezierYAtX(u,c[2],c[3],x[2],x[3]);
-    p.y += (1.0-v)*top + v*bottom;
+
+    const double top=cubicBezierYAtX(localX,c[0],c[1],x[0],x[1]);
+    const double bottom=cubicBezierYAtX(localX,c[2],c[3],x[2],x[3]);
+    p.y += (1.0-localY)*top + localY*bottom;
     return p;
 }
 void addVertex(double x,double y,double u,double v){
@@ -563,10 +582,10 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 for (int x = 0; x < subdivisions; ++x) {
                     const double u0 = (double)x / subdivisions;
                     const double u1 = (double)(x + 1) / subdivisions;
-                    const Point p00 = mapCurvedPoint(homography, u0, v0, c->curveOffsets, c->curvePositions);
-                    const Point p10 = mapCurvedPoint(homography, u1, v0, c->curveOffsets, c->curvePositions);
-                    const Point p11 = mapCurvedPoint(homography, u1, v1, c->curveOffsets, c->curvePositions);
-                    const Point p01 = mapCurvedPoint(homography, u0, v1, c->curveOffsets, c->curvePositions);
+                    const Point p00 = mapCurvedPoint(homography, u0, v0, c->curveOffsets, c->curvePositions, c->zoom, c->rotation, (double)w, (double)h);
+                    const Point p10 = mapCurvedPoint(homography, u1, v0, c->curveOffsets, c->curvePositions, c->zoom, c->rotation, (double)w, (double)h);
+                    const Point p11 = mapCurvedPoint(homography, u1, v1, c->curveOffsets, c->curvePositions, c->zoom, c->rotation, (double)w, (double)h);
+                    const Point p01 = mapCurvedPoint(homography, u0, v1, c->curveOffsets, c->curvePositions, c->zoom, c->rotation, (double)w, (double)h);
 
                     emitVertex(u0, v0, p00, aaWidth, aaHeight);
                     emitVertex(u1, v0, p10, aaWidth, aaHeight);
