@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(curved-display-fx LANGUAGES CXX)
-set(PLUGIN_BUILD_VERSION "0.2.4-dev" CACHE STRING "Unique plugin build version")
+set(PLUGIN_BUILD_VERSION "0.2.5-dev" CACHE STRING "Unique plugin build version")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

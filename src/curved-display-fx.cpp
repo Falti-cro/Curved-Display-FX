@@ -333,10 +333,15 @@ void load(CurvedDisplayFilter *c, obs_data_t *s) {
                 maxX=std::max(maxX,point.x); maxY=std::max(maxY,point.y);
             }
             if(maxX-minX>1e-8 && maxY-minY>1e-8) {
+                // Convert full-studio PNG coordinates into LED-local coordinates
+                // so the imported target fills the filter output frame.
+                for(auto &point:c->importedVertices) {
+                    point.x=(point.x-minX)/(maxX-minX);
+                    point.y=(point.y-minY)/(maxY-minY);
+                }
                 c->importedUvs.reserve(c->importedVertices.size());
                 for(const auto &point:c->importedVertices)
-                    c->importedUvs.push_back({(point.x-minX)/(maxX-minX),
-                                              (point.y-minY)/(maxY-minY)});
+                    c->importedUvs.push_back(point);
                 if(!curved_display::geometry::triangulate(c->importedVertices,c->importedIndices)) {
                     c->importedVertices.clear();
                     c->importedUvs.clear();
@@ -448,7 +453,24 @@ void draw(CurvedDisplayFilter *c,uint32_t w,uint32_t h) {
         gs_effect_set_float(gs_effect_get_param_by_name(effect,"multiplier"),multiplier);
         while(gs_effect_loop(effect,tech)) {
             gs_render_start(true);
-            const auto &activeSurface=c->importedSurfaceValid?c->importedSurface:surface;
+            auto activeSurface=c->importedSurfaceValid?c->importedSurface:surface;
+            if(c->importedSurfaceValid) {
+                // Apply the slider deltas relative to the default rectangle
+                // to the four boundaries fitted from the imported PNG.
+                const auto defaults=curved_display::geometry::flat_rectangle();
+                auto apply=[&](curved_display::geometry::CubicBezier &dst,
+                               const curved_display::geometry::CubicBezier &current,
+                               const curved_display::geometry::CubicBezier &base) {
+                    dst.p1=dst.p1+(current.p1-base.p1);
+                    dst.p2=dst.p2+(current.p2-base.p2);
+                };
+                apply(activeSurface.top,surface.top,defaults.top);
+                apply(activeSurface.right,surface.right,defaults.right);
+                apply(activeSurface.bottom,surface.bottom,defaults.bottom);
+                apply(activeSurface.left,surface.left,defaults.left);
+                if(!curved_display::geometry::valid(activeSurface))
+                    activeSurface=c->importedSurface;
+            }
             auto drawVertex=[&](double u,double v) {
                 curved_display::geometry::Vec2 p{u,v};
                 if(!curved_display::geometry::evaluate(activeSurface,u,v,p)) p={u,v};
