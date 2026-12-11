@@ -1,5 +1,5 @@
 #ifndef PluginVersion
-  #define PluginVersion "0.2.0"
+  #define PluginVersion "0.2.1"
 #endif
 
 [Setup]
@@ -20,7 +20,7 @@ ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
 DisableDirPage=no
 DisableProgramGroupPage=yes
-UsePreviousAppDir=no
+UsePreviousAppDir=yes
 CloseApplications=yes
 RestartApplications=no
 
