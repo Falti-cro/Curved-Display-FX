@@ -60,6 +60,7 @@ private:
     int draggingCorner = -1;
     int draggingBezier = -1;
     double dragStartBezierValue = 0.0;
+    double dragStartBezierX = 0.0;
     int draggingEdge = -1;
     bool draggingWhole = false;
     std::array<double, 8> dragStartCorners{};
