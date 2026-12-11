@@ -119,7 +119,7 @@ struct CurvedDisplayFilter {
     float horizontalScale=100.0f;
     curved_display::geometry::Surface surface=curved_display::geometry::flat_rectangle();
 };
-const char *filter_name(void*) { return "Curved Display FX"; }
+const char *filter_name(void*) { return "Curved FX"; }
 void load(CurvedDisplayFilter *c, obs_data_t *s) {
     using namespace curved_display::geometry;
     c->horizontalScale=(float)obs_data_get_double(s,"horizontal_scale");
