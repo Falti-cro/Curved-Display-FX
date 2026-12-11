@@ -86,7 +86,7 @@ jobs:
         run: |
           $stage = Join-Path $pwd "stage"
           cmake --install build-plugin --config Release --prefix $stage
-          $dll = Join-Path $stage "obs-plugins/64bit/curved-display-fx.dll"
+          $dll = Join-Path $stage "obs-plugins/64bit/obs-curved-fx.dll"
           if (!(Test-Path $dll)) { throw "Plugin DLL not found: $dll" }
       - name: Install Inno Setup
         shell: pwsh
@@ -107,11 +107,18 @@ jobs:
           name: Curved-FX-Setup-v${{ env.PLUGIN_BUILD_VERSION }}
           path: installer-output/Curved-FX-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe
           if-no-files-found: error
-      - name: Upload plugin package
+      - name: Create plugin ZIP package
+        shell: pwsh
+        run: |
+          $zip = "OBS-Curved-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path "stage/*" -DestinationPath $zip -CompressionLevel Optimal
+          if (!(Test-Path $zip)) { throw "Plugin ZIP was not created: $zip" }
+      - name: Upload plugin ZIP
         uses: actions/upload-artifact@v6
         with:
-          name: Curved-FX-OBS28.1.2-windows-x64-v${{ env.PLUGIN_BUILD_VERSION }}
-          path: stage/**
+          name: OBS-Curved-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip
+          path: OBS-Curved-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip
           if-no-files-found: error
 
       - name: Publish GitHub Release
