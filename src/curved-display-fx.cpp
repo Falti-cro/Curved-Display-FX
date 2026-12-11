@@ -11,14 +11,17 @@
 #include <QVBoxLayout>
 #include <QDialogButtonBox>
 #include <QLabel>
-#include <QScreen>
-#include <QGuiApplication>
-#include <QPointer>
+#include <QImage>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QEventLoop>
+#include <QTimer>
 #include "curved-surface-geometry.hpp"
 #include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
+#include <atomic>
 #include <QPointF>
 
 OBS_DECLARE_MODULE()
@@ -58,67 +61,87 @@ protected:
 private:
     QPixmap snapshot;
 };
-bool capture_preview_contour(obs_source_t *filter) {
-    QWidget *mainWindow=static_cast<QWidget*>(obs_frontend_get_main_window());
-    if(!mainWindow) return false;
-    QWidget *preview=nullptr;
-    for(QWidget *w:mainWindow->findChildren<QWidget*>())
-        if(QString::fromLatin1(w->metaObject()->className())=="OBSQTDisplay"&&w->isVisible()){preview=w;break;}
-    if(!preview) {blog(LOG_WARNING,"[curved fx] Could not locate the main OBS preview display");return false;}
-    // OBSQTDisplay is a native OpenGL-backed child widget. QWidget::grab()
-    // can return only its Qt backing surface (black/garbled) rather than the
-    // composited OpenGL preview. Capture the OBS main window from the screen
-    // compositor, then crop the preview display's on-screen rectangle.
-    QScreen *screen=preview->screen();
-    if(!screen) {blog(LOG_WARNING,"[curved fx] OBS preview has no associated screen");return false;}
-    // Capture the desktop rather than the OBS top-level window. OBS' preview
-    // is rendered through a native OpenGL child surface which may be omitted
-    // when the top-level window alone is grabbed.
-    const QPoint previewGlobal=preview->mapToGlobal(QPoint(0,0));
-    const QPoint screenOrigin=screen->geometry().topLeft();
-    const qreal dpr=screen->devicePixelRatio();
-    const QRect crop(qRound((previewGlobal.x()-screenOrigin.x())*dpr),
-                     qRound((previewGlobal.y()-screenOrigin.y())*dpr),
-                     qRound(preview->width()*dpr),qRound(preview->height()*dpr));
-    QPixmap desktopShot=screen->grabWindow(0);
-    if(desktopShot.isNull()) {blog(LOG_WARNING,"[curved fx] Screen compositor could not capture desktop");return false;}
-    QPixmap snapshot=desktopShot.copy(crop);
-    if(snapshot.isNull()||snapshot.width()<2||snapshot.height()<2) {
-        blog(LOG_WARNING,"[curved fx] Could not crop OBS preview from captured main window");
-        return false;
-    }
-    QDialog dialog(mainWindow);
-    dialog.setWindowTitle("Curved Display FX - Capture Target Contour");
-    dialog.resize(qMin(1200,mainWindow->width()),qMin(800,mainWindow->height()));
-    auto *layout=new QVBoxLayout(&dialog);
-    auto *canvas=new ContourCanvas(snapshot,&dialog);
-    layout->addWidget(canvas,1);
-    auto *hint=new QLabel("Left-click to add contour points. Right-click to finish, then press Apply.",&dialog);
-    layout->addWidget(hint);
-    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
-    layout->addWidget(buttons);
-    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
-    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
-    if(dialog.exec()!=QDialog::Accepted||canvas->points.size()<3) return false;
-    obs_data_t *s=obs_source_get_settings(filter);
-    obs_data_set_int(s,"contour_count",(long long)canvas->points.size());
-    for(size_t i=0;i<canvas->points.size();++i) {
-        const std::string x="contour_"+std::to_string(i)+"_x",y="contour_"+std::to_string(i)+"_y";
-        obs_data_set_double(s,x.c_str(),canvas->points[i].x());
-        obs_data_set_double(s,y.c_str(),canvas->points[i].y());
-    }
-    obs_source_update(filter,s); obs_data_release(s);
-    blog(LOG_INFO,"[curved fx] Captured %zu contour points from OBS preview snapshot",canvas->points.size());
-    return true;
-}
+struct CurvedDisplayFilter;
+bool capture_preview_contour(CurvedDisplayFilter *filter);
 struct CurvedDisplayFilter {
     obs_source_t *source=nullptr;
     gs_texrender_t *capture=nullptr, *aa=nullptr;
     enum gs_color_space space=GS_CS_SRGB;
     bool processed=false;
+    std::atomic<bool> captureRequested{false};
+    QMutex snapshotMutex;
+    QImage captureSnapshot;
     float horizontalScale=100.0f;
     curved_display::geometry::Surface surface=curved_display::geometry::flat_rectangle();
 };
+
+bool capture_preview_contour(CurvedDisplayFilter *filter) {
+    if (!filter || !filter->source)
+        return false;
+
+    // Ask the OBS render thread for one frame from the filter's actual input
+    // texture. The UI thread waits in a nested event loop while OBS continues
+    // rendering; no desktop/window screenshot is involved.
+    {
+        QMutexLocker lock(&filter->snapshotMutex);
+        filter->captureSnapshot = QImage();
+    }
+    filter->captureRequested.store(true, std::memory_order_release);
+
+    QEventLoop waitLoop;
+    QTimer poll;
+    poll.setInterval(10);
+    QObject::connect(&poll, &QTimer::timeout, &waitLoop, [&]() {
+        QMutexLocker lock(&filter->snapshotMutex);
+        if (!filter->captureSnapshot.isNull())
+            waitLoop.quit();
+    });
+    QTimer::singleShot(4000, &waitLoop, &QEventLoop::quit);
+    poll.start();
+    waitLoop.exec();
+    poll.stop();
+
+    QImage captured;
+    {
+        QMutexLocker lock(&filter->snapshotMutex);
+        captured = filter->captureSnapshot.copy();
+    }
+    if (captured.isNull()) {
+        blog(LOG_WARNING, "[curved fx] Timed out waiting for an OBS source frame for contour capture");
+        return false;
+    }
+
+    QWidget *mainWindow = static_cast<QWidget *>(obs_frontend_get_main_window());
+    QDialog dialog(mainWindow);
+    dialog.setWindowTitle("Curved Display FX - Capture Target Contour");
+    dialog.resize(qMin(1200, mainWindow ? mainWindow->width() : 1200),
+                  qMin(800, mainWindow ? mainWindow->height() : 800));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *canvas = new ContourCanvas(QPixmap::fromImage(captured), &dialog);
+    layout->addWidget(canvas, 1);
+    auto *hint = new QLabel("Left-click to add contour points. Right-click to finish, then press Apply.", &dialog);
+    layout->addWidget(hint);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted || canvas->points.size() < 3)
+        return false;
+
+    obs_data_t *settings = obs_source_get_settings(filter->source);
+    obs_data_set_int(settings, "contour_count", (long long)canvas->points.size());
+    for (size_t i = 0; i < canvas->points.size(); ++i) {
+        const std::string x = "contour_" + std::to_string(i) + "_x";
+        const std::string y = "contour_" + std::to_string(i) + "_y";
+        obs_data_set_double(settings, x.c_str(), canvas->points[i].x());
+        obs_data_set_double(settings, y.c_str(), canvas->points[i].y());
+    }
+    obs_source_update(filter->source, settings);
+    obs_data_release(settings);
+    blog(LOG_INFO, "[curved fx] Captured %zu contour points from OBS source texture (%dx%d)",
+         canvas->points.size(), captured.width(), captured.height());
+    return true;
+}
 const char *filter_name(void*) { return "Curved FX"; }
 void load(CurvedDisplayFilter *c, obs_data_t *s) {
     using namespace curved_display::geometry;
@@ -145,7 +168,7 @@ void destroy(void *data) {
     delete c;
 }
 void update(void *data,obs_data_t *s){load((CurvedDisplayFilter*)data,s);}
-bool start_capture(obs_properties_t*,obs_property_t*,void *data){auto *c=(CurvedDisplayFilter*)data;if(!c||!c->source)return false;return capture_preview_contour(c->source);}
+bool start_capture(obs_properties_t*,obs_property_t*,void *data){auto *c=(CurvedDisplayFilter*)data;if(!c||!c->source)return false;return capture_preview_contour(c);}
 obs_properties_t *properties(void *data) {
     auto *p=obs_properties_create();
     obs_properties_add_button2(p,"capture_target","Capture Target Contour (left-click points, right-click finish)",start_capture,data);
@@ -286,6 +309,28 @@ void video_render(void *data,gs_effect_t *effect) {
         gs_matrix_pop();
         gs_viewport_pop();
         gs_texrender_end(c->capture);
+
+        // Stage exactly one frame from the same OBS texture used by the filter.
+        // This readback happens only on demand, not on every rendered frame.
+        if (c->captureRequested.exchange(false, std::memory_order_acq_rel)) {
+            gs_stagesurf_t *staging = gs_stagesurface_create(w, h, GS_BGRA);
+            if (staging) {
+                gs_stage_texture(staging, gs_texrender_get_texture(c->capture));
+                uint8_t *pixels = nullptr;
+                uint32_t linesize = 0;
+                if (gs_stagesurface_map(staging, &pixels, &linesize)) {
+                    QImage frame(pixels, (int)w, (int)h, (int)linesize, QImage::Format_ARGB32);
+                    QMutexLocker lock(&c->snapshotMutex);
+                    c->captureSnapshot = frame.copy();
+                    gs_stagesurface_unmap(staging);
+                } else {
+                    blog(LOG_WARNING, "[curved fx] Could not map staged OBS source frame");
+                }
+                gs_stagesurface_destroy(staging);
+            } else {
+                blog(LOG_WARNING, "[curved fx] Could not create staging surface for contour capture");
+            }
+        }
         c->space=space;
         c->processed=true;
     }
