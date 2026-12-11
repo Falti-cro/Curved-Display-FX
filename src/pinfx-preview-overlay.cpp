@@ -1022,12 +1022,10 @@ void PinFXPreviewOverlay::tick()
         if (displayWidget) {
             displayWidget->setMouseTracking(true);
             displayWidget->setAttribute(Qt::WA_Hover, true);
-            displayWidget->installEventFilter(this);
             hoveringEdge = false;
             shiftCursorTimer.start();
         }
         if (displayWindow)
-            displayWindow->installEventFilter(this);
     }
 
     obs_display_t *newHandle = display ? display->GetDisplay() : nullptr;
