@@ -342,6 +342,14 @@ void circle(const Vec2 &center, double radius)
     }
 }
 
+void triangleHandle(const Vec2 &center, double size, bool pointsDown)
+{
+    const Vec2 a{center.x-size, center.y+(pointsDown?-size:size)};
+    const Vec2 b{center.x+size, center.y+(pointsDown?-size:size)};
+    const Vec2 c{center.x, center.y+(pointsDown?size:-size)};
+    triangle(a,b,c);
+}
+
 void square(const Vec2 &center, double halfSize)
 {
     const Vec2 tl{center.x-halfSize, center.y-halfSize};
@@ -871,6 +879,7 @@ void PinFXPreviewOverlay::tick()
         if (selectionChanged && !selected) {
             draggingCorner = -1;
             draggingEdge = -1;
+            draggingBezier = -1;
             draggingWhole = false;
         }
     }
@@ -1030,6 +1039,9 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         rotateSourcePoint(1.0-inset, 1.0-inset, rotation, zoom, sourceW, sourceH),
         rotateSourcePoint(inset, 1.0-inset, rotation, zoom, sourceW, sourceH)
     };
+    obs_data_t *curveSettings = obs_source_get_settings(filter);
+    const double curve[4] = {obs_data_get_double(curveSettings,"curve_top_1"),obs_data_get_double(curveSettings,"curve_top_2"),obs_data_get_double(curveSettings,"curve_bottom_1"),obs_data_get_double(curveSettings,"curve_bottom_2")};
+    obs_data_release(curveSettings);
     const Point imageCorners[4] = {
         mapPoint(homography, sourceCorners[0].x, sourceCorners[0].y),
         mapPoint(homography, sourceCorners[1].x, sourceCorners[1].y),
@@ -1116,6 +1128,16 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
             for (const Vec2 &p : edgeMidpoints)
                 square(p, 4.5);
         });
+        const Vec2 bezierHandles[4] = {
+            {points[0].x+(points[1].x-points[0].x)/3.0, points[0].y+(points[1].y-points[0].y)/3.0+curve[0]*r.h},
+            {points[0].x+2.0*(points[1].x-points[0].x)/3.0, points[0].y+2.0*(points[1].y-points[0].y)/3.0+curve[1]*r.h},
+            {points[3].x+(points[2].x-points[3].x)/3.0, points[3].y+(points[2].y-points[3].y)/3.0+curve[2]*r.h},
+            {points[3].x+2.0*(points[2].x-points[3].x)/3.0, points[3].y+2.0*(points[2].y-points[3].y)/3.0+curve[3]*r.h}
+        };
+        vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
+        drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : bezierHandles) triangleHandle(p, 8.0, true); });
+        vec4_set(&color, 0.15f, 0.82f, 1.0f, 1.0f);
+        drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : bezierHandles) triangleHandle(p, 5.5, true); });
     }
     gs_blend_state_pop();
     gs_matrix_pop();
@@ -1232,6 +1254,24 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             if(distance<best){best=distance;hit=i;}
         }
 
+        obs_data_t *curveData = obs_source_get_settings(filter);
+        const double curveValues[4] = {obs_data_get_double(curveData,"curve_top_1"),obs_data_get_double(curveData,"curve_top_2"),obs_data_get_double(curveData,"curve_bottom_1"),obs_data_get_double(curveData,"curve_bottom_2")};
+        obs_data_release(curveData);
+        const Vec2 curveHandlePoints[4] = {
+            {visibleCorners[0].x+(visibleCorners[1].x-visibleCorners[0].x)/3.0,visibleCorners[0].y+(visibleCorners[1].y-visibleCorners[0].y)/3.0+curveValues[0]*r.h},
+            {visibleCorners[0].x+2.0*(visibleCorners[1].x-visibleCorners[0].x)/3.0,visibleCorners[0].y+2.0*(visibleCorners[1].y-visibleCorners[0].y)/3.0+curveValues[1]*r.h},
+            {visibleCorners[3].x+(visibleCorners[2].x-visibleCorners[3].x)/3.0,visibleCorners[3].y+(visibleCorners[2].y-visibleCorners[3].y)/3.0+curveValues[2]*r.h},
+            {visibleCorners[3].x+2.0*(visibleCorners[2].x-visibleCorners[3].x)/3.0,visibleCorners[3].y+2.0*(visibleCorners[2].y-visibleCorners[3].y)/3.0+curveValues[3]*r.h}
+        };
+        int curveHit=-1; best=12.0*dpr*12.0*dpr;
+        for(int i=0;i<4;++i){const double dx=curveHandlePoints[i].x-px,dy=curveHandlePoints[i].y-py,dist=dx*dx+dy*dy;if(dist<best){best=dist;curveHit=i;}}
+        if(curveHit>=0){
+            draggingBezier=curveHit; draggingCorner=-1; draggingEdge=-1; draggingWhole=false;
+            dragStartBezierValue=curveValues[curveHit]; dragStartY=py;
+            displayWidget->setCursor(Qt::SizeVerCursor); displayWidget->grabMouse();
+            obs_source_release(source); obs_source_release(filter); mouse->accept(); return true;
+        }
+
         if (hit >= 0) {
             draggingCorner = hit;
             draggingEdge = -1;
@@ -1318,6 +1358,19 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         obs_source_release(source);
         obs_source_release(filter);
         return false;
+    }
+
+    if (event->type() == QEvent::MouseMove && draggingBezier >= 0) {
+        auto *mouse=static_cast<QMouseEvent*>(event);
+        obs_source_t *filter=nullptr; { std::lock_guard<std::mutex> lock(stateMutex); if(filterSource) filter=obs_weak_source_get_source(filterSource); }
+        if(filter){
+            const double dpr=displayWidget->devicePixelRatioF();
+            const double delta=(mouse->position().y()*dpr-dragStartY)/std::max(1.0,displayWidget->height()*dpr);
+            const double value=std::clamp(dragStartBezierValue+delta,-0.75,0.75);
+            static const char *keys[4]={"curve_top_1","curve_top_2","curve_bottom_1","curve_bottom_2"};
+            obs_data_t *settings=obs_source_get_settings(filter); obs_data_set_double(settings,keys[draggingBezier],value); obs_source_update(filter,settings); obs_data_release(settings); obs_source_release(filter);
+        }
+        displayWidget->update(); mouse->accept(); return true;
     }
 
     if (event->type() == QEvent::MouseMove &&
@@ -1539,7 +1592,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
     }
 
     if (event->type() == QEvent::MouseMove &&
-        (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole)) {
+        (draggingCorner >= 0 || draggingEdge >= 0 || draggingWhole || draggingBezier >= 0)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         obs_source_t *filter = nullptr;
         obs_source_t *source = nullptr;

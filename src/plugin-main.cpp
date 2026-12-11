@@ -29,6 +29,7 @@ struct PinFXFilter {
     std::array<float,8> corners{{0,0,1,0,1,1,0,1}};
     float zoom=1.0f;
     float rotation=0.0f;
+    std::array<double,4> curveOffsets{{0.0,0.0,0.0,0.0}};
     uint32_t guideColor=0xFFFFD11A;
     bool mirrorVertical=false;
     bool mirrorHorizontal=false;
@@ -77,6 +78,10 @@ void load_transform(PinFXFilter *c,obs_data_t *s){
     for(int i=0;i<4;i++){c->corners[i*2]=(float)obs_data_get_double(s,keys[i][0]);c->corners[i*2+1]=(float)obs_data_get_double(s,keys[i][1]);}
     c->zoom=(float)obs_data_get_double(s,"zoom");
     c->rotation=(float)obs_data_get_double(s,"rotation");
+    c->curveOffsets[0]=obs_data_get_double(s,"curve_top_1");
+    c->curveOffsets[1]=obs_data_get_double(s,"curve_top_2");
+    c->curveOffsets[2]=obs_data_get_double(s,"curve_bottom_1");
+    c->curveOffsets[3]=obs_data_get_double(s,"curve_bottom_2");
     c->guideColor=(uint32_t)obs_data_get_int(s,"guide_color");
     c->mirrorVertical=obs_data_get_bool(s,"mirror_vertical");
     c->mirrorHorizontal=obs_data_get_bool(s,"mirror_horizontal");
@@ -175,6 +180,10 @@ obs_properties_t *pinfx_filter_properties(void *data){
 void pinfx_filter_defaults(obs_data_t*s){
     obs_data_set_default_double(s,"zoom",1.0);
     obs_data_set_default_double(s,"rotation",0.0);
+    obs_data_set_default_double(s,"curve_top_1",0.0);
+    obs_data_set_default_double(s,"curve_top_2",0.0);
+    obs_data_set_default_double(s,"curve_bottom_1",0.0);
+    obs_data_set_default_double(s,"curve_bottom_2",0.0);
     obs_data_set_default_int(s,"guide_color",0xFFFFD11A);
     obs_data_set_default_bool(s,"show_guides",false);
     obs_data_set_default_bool(s,"mirror_vertical",false);
@@ -216,6 +225,16 @@ bool solveHomography(const std::array<float,8>&q,double h[8]){
 Point mapPoint(const double h[8],double u,double v){
     const double d=h[6]*u+h[7]*v+1.0;
     return {(h[0]*u+h[1]*v+h[2])/d,(h[3]*u+h[4]*v+h[5])/d};
+}
+Point mapCurvedPoint(const double h[8], double u, double v, const std::array<double,4>& c){
+    const double u2=u*u, u3=u2*u;
+    const double b1=3.0*(1.0-u)*(1.0-u)*u;
+    const double b2=3.0*(1.0-u)*u*u;
+    const double top=b1*c[0]+b2*c[1];
+    const double bottom=b1*c[2]+b2*c[3];
+    Point p=mapPoint(h,u,v);
+    p.y += (1.0-v)*top + v*bottom;
+    return p;
 }
 void addVertex(double x,double y,double u,double v){
     gs_color(0xFFFFFFFF);
@@ -512,10 +531,10 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 for (int x = 0; x < subdivisions; ++x) {
                     const double u0 = (double)x / subdivisions;
                     const double u1 = (double)(x + 1) / subdivisions;
-                    const Point p00 = mapPoint(homography, u0, v0);
-                    const Point p10 = mapPoint(homography, u1, v0);
-                    const Point p11 = mapPoint(homography, u1, v1);
-                    const Point p01 = mapPoint(homography, u0, v1);
+                    const Point p00 = mapCurvedPoint(homography, u0, v0, c->curveOffsets);
+                    const Point p10 = mapCurvedPoint(homography, u1, v0, c->curveOffsets);
+                    const Point p11 = mapCurvedPoint(homography, u1, v1, c->curveOffsets);
+                    const Point p01 = mapCurvedPoint(homography, u0, v1, c->curveOffsets);
 
                     emitVertex(u0, v0, p00, aaWidth, aaHeight);
                     emitVertex(u1, v0, p10, aaWidth, aaHeight);
