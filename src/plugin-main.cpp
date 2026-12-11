@@ -31,6 +31,8 @@ struct PinFXFilter {
     float rotation=0.0f;
     std::array<double,4> curveOffsets{{0.0,0.0,0.0,0.0}};
     std::array<double,4> curvePositions{{1.0/3.0,2.0/3.0,1.0/3.0,2.0/3.0}};
+    double curveSideLeft=0.0;
+    double curveSideRight=0.0;
     uint32_t guideColor=0xFFFFD11A;
     bool mirrorVertical=false;
     bool mirrorHorizontal=false;
@@ -87,6 +89,8 @@ void load_transform(PinFXFilter *c,obs_data_t *s){
     c->curvePositions[1]=obs_data_get_double(s,"curve_top_2_x");
     c->curvePositions[2]=obs_data_get_double(s,"curve_bottom_1_x");
     c->curvePositions[3]=obs_data_get_double(s,"curve_bottom_2_x");
+    c->curveSideLeft=obs_data_get_double(s,"curve_side_left");
+    c->curveSideRight=obs_data_get_double(s,"curve_side_right");
     c->guideColor=(uint32_t)obs_data_get_int(s,"guide_color");
     c->mirrorVertical=obs_data_get_bool(s,"mirror_vertical");
     c->mirrorHorizontal=obs_data_get_bool(s,"mirror_horizontal");
@@ -193,6 +197,8 @@ void pinfx_filter_defaults(obs_data_t*s){
     obs_data_set_default_double(s,"curve_top_2_x",2.0/3.0);
     obs_data_set_default_double(s,"curve_bottom_1_x",1.0/3.0);
     obs_data_set_default_double(s,"curve_bottom_2_x",2.0/3.0);
+    obs_data_set_default_double(s,"curve_side_left",0.0);
+    obs_data_set_default_double(s,"curve_side_right",0.0);
     obs_data_set_default_int(s,"guide_color",0xFFFFD11A);
     obs_data_set_default_bool(s,"show_guides",false);
     obs_data_set_default_bool(s,"mirror_vertical",false);
@@ -256,19 +262,23 @@ double cubicBezierYAtX(double x, double y1, double y2, double x1, double x2){
 }
 Point mapCurvedPoint(const double h[8], double u, double v,
                      const std::array<double,4>& c,
-                     const std::array<double,4>& x){
-    // Build the curved top and bottom boundaries in the source quad's
-    // normalized coordinate space. Both Beziers have exact zero offsets at
-    // u=0 and u=1, so the four corner vertices remain exactly fixed.
+                     const std::array<double,4>& x,
+                     double sideLeft, double sideRight){
+    // Vertical edge deformation: cubic Bezier curves with fixed endpoints.
     const double top = cubicBezierYAtX(u, c[0], c[1], x[0], x[1]);
     const double bottom = cubicBezierYAtX(u, c[2], c[3], x[2], x[3]);
-
-    // Interpolate between the two curved boundaries. This is a ruled surface:
-    // every vertical source column moves smoothly between its top and bottom
-    // edge. Apply the deformation BEFORE the projective transform; never add
-    // an arbitrary screen-space Y offset to already projected vertices.
     const double warpedV = v + (1.0 - v) * top + v * bottom;
-    return mapPoint(h, u, warpedV);
+
+    // Horizontal deformation: the left/right side handles push the interior
+    // horizontally. The smooth 4v(1-v) envelope is exactly zero at top and
+    // bottom, so all four corners and both horizontal edges stay anchored.
+    const double sideEnvelope = 4.0 * v * (1.0 - v);
+    const double leftShift = sideLeft * sideEnvelope;
+    const double rightShift = sideRight * sideEnvelope;
+    const double warpedU = u + (1.0 - u) * leftShift + u * rightShift;
+
+    // Both axes are warped in source space before the projective transform.
+    return mapPoint(h, warpedU, warpedV);
 }
 void addVertex(double x,double y,double u,double v){
     gs_color(0xFFFFFFFF);
@@ -565,10 +575,10 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 for (int x = 0; x < subdivisions; ++x) {
                     const double u0 = (double)x / subdivisions;
                     const double u1 = (double)(x + 1) / subdivisions;
-                    const Point p00 = mapCurvedPoint(homography, u0, v0, c->curveOffsets, c->curvePositions);
-                    const Point p10 = mapCurvedPoint(homography, u1, v0, c->curveOffsets, c->curvePositions);
-                    const Point p11 = mapCurvedPoint(homography, u1, v1, c->curveOffsets, c->curvePositions);
-                    const Point p01 = mapCurvedPoint(homography, u0, v1, c->curveOffsets, c->curvePositions);
+                    const Point p00 = mapCurvedPoint(homography, u0, v0, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight);
+                    const Point p10 = mapCurvedPoint(homography, u1, v0, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight);
+                    const Point p11 = mapCurvedPoint(homography, u1, v1, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight);
+                    const Point p01 = mapCurvedPoint(homography, u0, v1, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight);
 
                     emitVertex(u0, v0, p00, aaWidth, aaHeight);
                     emitVertex(u1, v0, p10, aaWidth, aaHeight);
