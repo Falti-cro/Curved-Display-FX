@@ -33,6 +33,9 @@ struct PinFXFilter {
     std::array<double,4> curvePositions{{1.0/3.0,2.0/3.0,1.0/3.0,2.0/3.0}};
     double curveSideLeft=0.0;
     double curveSideRight=0.0;
+    double curveSideLeftY=0.5;
+    double curveSideRightY=0.5;
+    double horizontalDistortion=1.0;
     uint32_t guideColor=0xFFFFD11A;
     bool mirrorVertical=false;
     bool mirrorHorizontal=false;
@@ -91,6 +94,9 @@ void load_transform(PinFXFilter *c,obs_data_t *s){
     c->curvePositions[3]=obs_data_get_double(s,"curve_bottom_2_x");
     c->curveSideLeft=obs_data_get_double(s,"curve_side_left");
     c->curveSideRight=obs_data_get_double(s,"curve_side_right");
+    c->curveSideLeftY=obs_data_get_double(s,"curve_side_left_y");
+    c->curveSideRightY=obs_data_get_double(s,"curve_side_right_y");
+    c->horizontalDistortion=obs_data_get_double(s,"horizontal_distortion");
     c->guideColor=(uint32_t)obs_data_get_int(s,"guide_color");
     c->mirrorVertical=obs_data_get_bool(s,"mirror_vertical");
     c->mirrorHorizontal=obs_data_get_bool(s,"mirror_horizontal");
@@ -172,6 +178,7 @@ obs_properties_t *pinfx_filter_properties(void *data){
                              OBS_GROUP_NORMAL,guides);
     obs_properties_add_float_slider(p,"zoom","Zoom",0.1,1.0,0.01);
     obs_properties_add_float_slider(p,"rotation","Rotation",0.0,360.0,0.1);
+    obs_properties_add_float_slider(p,"horizontal_distortion","Horizontal Distortion",0.0,2.0,0.01);
     // OBS' standard filter-properties API stacks buttons vertically; it has
     // no horizontal button-row control.
     obs_properties_t *transform = obs_properties_create();
@@ -199,6 +206,9 @@ void pinfx_filter_defaults(obs_data_t*s){
     obs_data_set_default_double(s,"curve_bottom_2_x",2.0/3.0);
     obs_data_set_default_double(s,"curve_side_left",0.0);
     obs_data_set_default_double(s,"curve_side_right",0.0);
+    obs_data_set_default_double(s,"curve_side_left_y",0.5);
+    obs_data_set_default_double(s,"curve_side_right_y",0.5);
+    obs_data_set_default_double(s,"horizontal_distortion",1.0);
     obs_data_set_default_int(s,"guide_color",0xFFFFD11A);
     obs_data_set_default_bool(s,"show_guides",false);
     obs_data_set_default_bool(s,"mirror_vertical",false);
@@ -263,18 +273,25 @@ double cubicBezierYAtX(double x, double y1, double y2, double x1, double x2){
 Point mapCurvedPoint(const double h[8], double u, double v,
                      const std::array<double,4>& c,
                      const std::array<double,4>& x,
-                     double sideLeft, double sideRight){
+                     double sideLeft, double sideRight,
+                     double sideLeftY, double sideRightY,
+                     double horizontalDistortion){
     // Vertical edge deformation: cubic Bezier curves with fixed endpoints.
     const double top = cubicBezierYAtX(u, c[0], c[1], x[0], x[1]);
     const double bottom = cubicBezierYAtX(u, c[2], c[3], x[2], x[3]);
     const double warpedV = v + (1.0 - v) * top + v * bottom;
 
-    // Horizontal deformation: the left/right side handles push the interior
-    // horizontally. The smooth 4v(1-v) envelope is exactly zero at top and
-    // bottom, so all four corners and both horizontal edges stay anchored.
-    const double sideEnvelope = 4.0 * v * (1.0 - v);
-    const double leftShift = sideLeft * sideEnvelope;
-    const double rightShift = sideRight * sideEnvelope;
+    // Each side handle creates a smooth, localized horizontal displacement.
+    // The envelope is zero at the top/bottom edges and peaks at the handle position.
+    const auto sideEnvelope = [](double value, double center) {
+        center = std::clamp(center, 0.12, 0.88);
+        const double edge = 4.0 * value * (1.0 - value);
+        const double atCenter = 4.0 * center * (1.0 - center);
+        const double d = (value - center) / 0.30;
+        return edge * std::exp(-0.5 * d * d) / std::max(atCenter, 0.05);
+    };
+    const double leftShift = sideLeft * horizontalDistortion * sideEnvelope(v, sideLeftY);
+    const double rightShift = sideRight * horizontalDistortion * sideEnvelope(v, sideRightY);
     const double warpedU = u + (1.0 - u) * leftShift + u * rightShift;
 
     // Both axes are warped in source space before the projective transform.
@@ -575,10 +592,10 @@ void pinfx_draw_frame(PinFXFilter *c, uint32_t w, uint32_t h)
                 for (int x = 0; x < subdivisions; ++x) {
                     const double u0 = (double)x / subdivisions;
                     const double u1 = (double)(x + 1) / subdivisions;
-                    const Point p00 = mapCurvedPoint(homography, u0, v0, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight);
-                    const Point p10 = mapCurvedPoint(homography, u1, v0, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight);
-                    const Point p11 = mapCurvedPoint(homography, u1, v1, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight);
-                    const Point p01 = mapCurvedPoint(homography, u0, v1, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight);
+                    const Point p00 = mapCurvedPoint(homography, u0, v0, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight, c->curveSideLeftY, c->curveSideRightY, c->horizontalDistortion);
+                    const Point p10 = mapCurvedPoint(homography, u1, v0, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight, c->curveSideLeftY, c->curveSideRightY, c->horizontalDistortion);
+                    const Point p11 = mapCurvedPoint(homography, u1, v1, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight, c->curveSideLeftY, c->curveSideRightY, c->horizontalDistortion);
+                    const Point p01 = mapCurvedPoint(homography, u0, v1, c->curveOffsets, c->curvePositions, c->curveSideLeft, c->curveSideRight, c->curveSideLeftY, c->curveSideRightY, c->horizontalDistortion);
 
                     emitVertex(u0, v0, p00, aaWidth, aaHeight);
                     emitVertex(u1, v0, p10, aaWidth, aaHeight);
