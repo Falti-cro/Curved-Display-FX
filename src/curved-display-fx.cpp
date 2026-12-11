@@ -386,7 +386,7 @@ void draw(CurvedDisplayFilter *c,uint32_t w,uint32_t h) {
     const auto surface=make_surface(c,w,h);
     constexpr unsigned divisions=48;
     const double scale=std::clamp((double)c->horizontalScale/100.0,0.5,1.5);
-    auto emit=[&](double u,double v) {
+    auto emitVertex=[&](double u,double v) {
         curved_display::geometry::Vec2 p{u,v};
         if(!curved_display::geometry::evaluate(surface,u,v,p)) p={u,v};
         p.x=0.5+(p.x-0.5)*scale;
@@ -402,8 +402,8 @@ void draw(CurvedDisplayFilter *c,uint32_t w,uint32_t h) {
                 const double u0=(double)x/divisions,u1=(double)(x+1)/divisions;
                 const double v0=(double)y/divisions,v1=(double)(y+1)/divisions;
                 // Full source UV range is mapped onto the curved Coons patch.
-                emit(u0,v0); emit(u1,v0); emit(u1,v1);
-                emit(u0,v0); emit(u1,v1); emit(u0,v1);
+                emitVertex(u0,v0); emitVertex(u1,v0); emitVertex(u1,v1);
+                emitVertex(u0,v0); emitVertex(u1,v1); emitVertex(u0,v1);
             }
             gs_render_stop(GS_TRIS);
         }
