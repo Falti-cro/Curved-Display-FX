@@ -66,7 +66,6 @@ void queue_overlay_target(obs_source_t *parent,bool clear){
     if(!ok&&weak)obs_weak_source_release(weak);
 }
 void queue_overlay_filter(obs_source_t *filter){
-    obs_source_t *parentNow=filter?obs_filter_get_parent(filter):nullptr;
     
     obs_weak_source_t *weak=filter?obs_source_get_weak_source(filter):nullptr;
     QCoreApplication *app=QCoreApplication::instance();
@@ -226,10 +225,6 @@ void pinfx_filter_defaults(obs_data_t*s){
 }
 void pinfx_filter_update(void*data,obs_data_t*s){
     auto*c=static_cast<PinFXFilter*>(data);
-    const double previousDistortion=c->horizontalDistortion;
-    const double nextDistortion=obs_data_get_double(s,"horizontal_distortion");
-    const bool distortionChanged=std::abs(previousDistortion-nextDistortion)>1.0e-9;
-    obs_source_t *parent=obs_filter_get_parent(c->filterSource);
     
     c->editMode=true;
     load_transform(c,s);
