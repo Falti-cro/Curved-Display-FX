@@ -45,7 +45,7 @@ struct PinFXFilter {
 };
 PinFXPreviewOverlay *previewOverlay=nullptr;
 std::atomic_uint64_t overlayGeneration{0};
-const char *pinfx_filter_name(void*){return "Curved FX";}
+const char *pinfx_filter_name(void*){return "3D Perspective FX";}
 
 void queue_overlay_target(obs_source_t *parent,bool clear){
     blog(LOG_INFO,"[Curved FX] queue target update parent=%s clear=%d generation=%llu",
