@@ -70,4 +70,5 @@ private:
     std::array<double, 8> dragStartCorners{};
     double dragStartX = 0.0;
     double dragStartY = 0.0;
+    QString lastDiagnosticSnapshot;
 };

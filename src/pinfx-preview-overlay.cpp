@@ -36,6 +36,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <atomic>
 
 extern void pinfx_invalidate_queued_overlay_updates();
 
@@ -556,6 +557,7 @@ PinFXPreviewOverlay::~PinFXPreviewOverlay()
 
 void PinFXPreviewOverlay::start()
 {
+    blog(LOG_INFO, "[Curved FX] overlay controller starting");
     obs_frontend_add_event_callback(frontendEvent, this);
     tick();
     scanTimer.start();
@@ -565,6 +567,7 @@ void PinFXPreviewOverlay::frontendEvent(enum obs_frontend_event event, void *dat
 {
     auto *self = static_cast<PinFXPreviewOverlay *>(data);
     if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP || event == OBS_FRONTEND_EVENT_EXIT) {
+        blog(LOG_INFO, "[Curved FX] frontend reset event=%d", (int)event);
         pinfx_invalidate_queued_overlay_updates();
         self->resetForSceneCollection();
         if (event == OBS_FRONTEND_EVENT_EXIT)
@@ -605,7 +608,13 @@ void PinFXPreviewOverlay::setEditTarget(obs_source *source, bool enabled)
             filterSource = nullptr;
             changed = true;
         }
+        const bool modeChanged = editMode != enabled;
         editMode = enabled;
+        if (changed || modeChanged) {
+            blog(LOG_INFO, "[Curved FX] setEditTarget target=%s enabled=%d targetChanged=%d modeChanged=%d",
+                 source ? obs_source_get_name(source) : "<null>", enabled ? 1 : 0,
+                 changed ? 1 : 0, modeChanged ? 1 : 0);
+        }
     }
 
     if (changed || !enabled)
@@ -845,6 +854,13 @@ void PinFXPreviewOverlay::tick()
     }
 
     if (!enabled || !target) {
+        const QString diagnostic = QString("tick gate editMode=%1 target=%2")
+            .arg(enabled ? 1 : 0)
+            .arg(target ? QString::fromUtf8(obs_source_get_name(target)) : QString("<null>"));
+        if (diagnostic != lastDiagnosticSnapshot) {
+            lastDiagnosticSnapshot = diagnostic;
+            blog(LOG_INFO, "[Curved FX] %s", diagnostic.toUtf8().constData());
+        }
         detachDrawCallback();
         if (target)
             obs_source_release(target);
@@ -863,6 +879,9 @@ void PinFXPreviewOverlay::tick()
         }
     }
     if (filtersWindow != window) {
+        blog(LOG_INFO, "[Curved FX] Filters window changed: %s -> %s",
+             filtersWindow ? filtersWindow->windowTitle().toUtf8().constData() : "<none>",
+             window ? window->windowTitle().toUtf8().constData() : "<none>");
         if (effectFilterList)
             effectFilterList->removeEventFilter(this);
         if (asyncFilterList)
@@ -875,6 +894,11 @@ void PinFXPreviewOverlay::tick()
     }
     filtersWindow = window;
     if (!window) {
+        const QString diagnostic = QString("tick gate target=%1 FiltersWindow=<not found>").arg(name);
+        if (diagnostic != lastDiagnosticSnapshot) {
+            lastDiagnosticSnapshot = diagnostic;
+            blog(LOG_INFO, "[Curved FX] %s", diagnostic.toUtf8().constData());
+        }
         activeFilterList = nullptr;
         {
             std::lock_guard<std::mutex> lock(stateMutex);
@@ -952,9 +976,18 @@ void PinFXPreviewOverlay::tick()
         const OBSSource selected = item->data(Qt::UserRole).value<OBSSource>();
         return selected && selected == foundFilter;
     };
-    const bool selected =
-        listSelectsFilter(effectFilterList) ||
-        listSelectsFilter(asyncFilterList);
+    const bool effectSelected = listSelectsFilter(effectFilterList);
+    const bool asyncSelected = listSelectsFilter(asyncFilterList);
+    const bool selected = effectSelected || asyncSelected;
+    const QString diagnostic = QString("target=%1 window=%2 effectList=%3 effectRow=%4 asyncList=%5 asyncRow=%6 selected=%7 editMode=%8")
+        .arg(name).arg(window->windowTitle())
+        .arg(effectFilterList ? 1 : 0).arg(effectFilterList ? effectFilterList->currentRow() : -1)
+        .arg(asyncFilterList ? 1 : 0).arg(asyncFilterList ? asyncFilterList->currentRow() : -1)
+        .arg(selected ? 1 : 0).arg(enabled ? 1 : 0);
+    if (diagnostic != lastDiagnosticSnapshot) {
+        lastDiagnosticSnapshot = diagnostic;
+        blog(LOG_INFO, "[Curved FX] %s", diagnostic.toUtf8().constData());
+    }
     bool selectionChanged = false;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
@@ -967,6 +1000,9 @@ void PinFXPreviewOverlay::tick()
             draggingWhole = false;
         }
     }
+    if (selectionChanged)
+        blog(LOG_INFO, "[Curved FX] filterSelected changed=%d effect=%d async=%d",
+             selected ? 1 : 0, effectSelected ? 1 : 0, asyncSelected ? 1 : 0);
     if (selectionChanged && !selected && displayWidget)
         displayWidget->unsetCursor();
     if (window && !window->property("pinfxLayoutSetupDone").toBool() &&
@@ -999,8 +1035,11 @@ void PinFXPreviewOverlay::tick()
             filterChanged = true;
         }
     }
-    if (filterChanged)
+    if (filterChanged) {
+        blog(LOG_INFO, "[Curved FX] filter binding changed: parent=%s filter=%s",
+             name.toUtf8().constData(), obs_source_get_name(foundFilter));
         detachDrawCallback();
+    }
 
     OBSQTDisplay *display = nullptr;
     for (QWidget *w : window->findChildren<QWidget *>()) {
@@ -1012,6 +1051,8 @@ void PinFXPreviewOverlay::tick()
 
     QWidget *newWidget = display;
     if (displayWidget != newWidget) {
+        blog(LOG_INFO, "[Curved FX] OBSQTDisplay changed old=%p new=%p",
+             (void *)displayWidget.data(), (void *)newWidget);
         if (displayWidget)
             displayWidget->removeEventFilter(this);
         shiftCursorTimer.stop();
@@ -1053,6 +1094,8 @@ void PinFXPreviewOverlay::tick()
             }
         }
         if (attach) {
+            blog(LOG_INFO, "[Curved FX] draw callback attached display=%p size=%dx%d",
+                 (void *)newHandle, display->width(), display->height());
             // Make the unused preview canvas area clearly distinguishable
             // from OBS' normal grey editor background.
             originalDisplayBackgroundColor = display->backgroundColor;
@@ -1088,6 +1131,11 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
             source = obs_weak_source_get_source(targetSource);
     }
     if (!enabled || !selected || !filter || !source || !cx || !cy) {
+        const int reason = !enabled ? 1 : !selected ? 2 : !filter ? 3 : !source ? 4 : 5;
+        static std::atomic_int lastReason{0};
+        if (lastReason.exchange(reason) != reason)
+            blog(LOG_WARNING, "[Curved FX] drawHandles blocked reason=%d editMode=%d selected=%d filter=%p target=%p canvas=%ux%u",
+                 reason, enabled ? 1 : 0, selected ? 1 : 0, (void *)filter, (void *)source, cx, cy);
         if (source)
             obs_source_release(source);
         if (filter)
@@ -1095,9 +1143,13 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         return;
     }
 
+    static std::atomic_int lastReason{0};
+    if (lastReason.exchange(0) != 0)
+        blog(LOG_INFO, "[Curved FX] drawHandles recovered");
     const uint32_t sourceW = obs_source_get_base_width(source);
     const uint32_t sourceH = obs_source_get_base_height(source);
     if (!sourceW || !sourceH) {
+        blog(LOG_WARNING, "[Curved FX] drawHandles blocked: source size=%ux%u", sourceW, sourceH);
         obs_source_release(source);
         obs_source_release(filter);
         return;
