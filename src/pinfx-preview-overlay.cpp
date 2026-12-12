@@ -1048,8 +1048,6 @@ void PinFXPreviewOverlay::tick()
             draggingWhole = false;
         }
     }
-    if (selectionChanged)
-        
     if (selectionChanged && !selected && displayWidget)
         displayWidget->unsetCursor();
     if (window && !window->property("pinfxLayoutSetupDone").toBool() &&
@@ -1156,9 +1154,6 @@ void PinFXPreviewOverlay::tick()
 
 void PinFXPreviewOverlay::drawPreview(void *data, uint32_t cx, uint32_t cy)
 {
-    static std::atomic_bool firstDrawLogged{false};
-    if (!firstDrawLogged.exchange(true))
-        
     static_cast<PinFXPreviewOverlay *>(data)->drawHandles(cx, cy);
 }
 
@@ -1178,10 +1173,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
             source = obs_weak_source_get_source(targetSource);
     }
     if (!enabled || !selected || !filter || !source || !cx || !cy) {
-        const int reason = !enabled ? 1 : !selected ? 2 : !filter ? 3 : !source ? 4 : 5;
-        static std::atomic_int lastReason{0};
-        if (lastReason.exchange(reason) != reason)
-            
         if (source)
             obs_source_release(source);
         if (filter)
@@ -1189,9 +1180,6 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
         return;
     }
 
-    static std::atomic_int lastReason{0};
-    if (lastReason.exchange(0) != 0)
-        
     const uint32_t sourceW = obs_source_get_base_width(source);
     const uint32_t sourceH = obs_source_get_base_height(source);
     if (!sourceW || !sourceH) {
