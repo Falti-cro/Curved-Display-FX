@@ -243,8 +243,8 @@ void pinfx_filter_update(void*data,obs_data_t*s){
          previousDistortion,nextDistortion,distortionChanged?1:0);
     c->editMode=true;
     load_transform(c,s);
-    // Handles are always enabled; refresh the target whenever OBS updates the filter.
-    queue_overlay_filter(c->filterSource);
+    // Property updates must never steal the overlay target. Ownership is
+    // resolved from the filter row OBS actually has selected.
 }
 
 struct Point { double x,y; };
