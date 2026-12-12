@@ -824,7 +824,7 @@ void pinfx_invalidate_queued_overlay_updates()
     overlayGeneration.fetch_add(1);
 }
 
-MODULE_EXPORT const char *obs_module_description(void){return "3D Perspective FX - perspective corner pin for OBS Studio";}
+MODULE_EXPORT const char *obs_module_description(void){return "3D Perspective FX - corner pinning and Bezier curve shaping for OBS Studio";}
 bool obs_module_load(void){
     // Keep the legacy type ID so existing OBS scenes and profiles continue to load.
     pinfx_filter_info.id="curved_fx_filter";pinfx_filter_info.type=OBS_SOURCE_TYPE_FILTER;pinfx_filter_info.output_flags=OBS_SOURCE_VIDEO|OBS_SOURCE_SRGB;
