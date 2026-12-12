@@ -596,6 +596,8 @@ void PinFXPreviewOverlay::resetForSceneCollection()
 
 void PinFXPreviewOverlay::setEditTarget(obs_source *source, bool enabled)
 {
+    blog(LOG_INFO,"[Curved FX] overlay setEditTarget source=%s enabled=%d",
+         source?obs_source_get_name(source):"<null>",enabled?1:0);
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
@@ -1112,6 +1114,9 @@ void PinFXPreviewOverlay::tick()
 
 void PinFXPreviewOverlay::drawPreview(void *data, uint32_t cx, uint32_t cy)
 {
+    static std::atomic_bool firstDrawLogged{false};
+    if (!firstDrawLogged.exchange(true))
+        blog(LOG_INFO,"[Curved FX] drawPreview callback reached canvas=%ux%u",cx,cy);
     static_cast<PinFXPreviewOverlay *>(data)->drawHandles(cx, cy);
 }
 

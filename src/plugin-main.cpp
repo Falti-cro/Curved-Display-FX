@@ -9,6 +9,7 @@
 #include <atomic>
 #include <array>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include "pinfx-preview-overlay.hpp"
 
@@ -47,12 +48,17 @@ std::atomic_uint64_t overlayGeneration{0};
 const char *pinfx_filter_name(void*){return "Curved FX";}
 
 void queue_overlay_target(obs_source_t *parent,bool clear){
+    blog(LOG_INFO,"[Curved FX] queue target update parent=%s clear=%d generation=%llu",
+         parent?obs_source_get_name(parent):"<null>",clear?1:0,(unsigned long long)overlayGeneration.load());
     obs_weak_source_t *weak=parent?obs_source_get_weak_source(parent):nullptr;
     QCoreApplication *app=QCoreApplication::instance();
     if(!app){if(weak)obs_weak_source_release(weak);return;}
     const uint64_t generation=overlayGeneration.load();
     const bool ok=QMetaObject::invokeMethod(app,[weak,clear,generation]{
         obs_source_t *source=weak?obs_weak_source_get_source(weak):nullptr;
+        blog(LOG_INFO,"[Curved FX] queued target callback source=%s clear=%d overlay=%d generationValid=%d",
+             source?obs_source_get_name(source):"<null>",clear?1:0,previewOverlay?1:0,
+             generation==overlayGeneration.load()?1:0);
         if(previewOverlay&&source&&generation==overlayGeneration.load()){
             if(clear)previewOverlay->clearEditTarget(source);
             else previewOverlay->setEditTarget(source,true);
@@ -63,14 +69,21 @@ void queue_overlay_target(obs_source_t *parent,bool clear){
     if(!ok&&weak)obs_weak_source_release(weak);
 }
 void queue_overlay_filter(obs_source_t *filter){
+    obs_source_t *parentNow=filter?obs_filter_get_parent(filter):nullptr;
+    blog(LOG_INFO,"[Curved FX] queue filter update filter=%s parent=%s generation=%llu",
+         filter?obs_source_get_name(filter):"<null>",parentNow?obs_source_get_name(parentNow):"<null>",
+         (unsigned long long)overlayGeneration.load());
     obs_weak_source_t *weak=filter?obs_source_get_weak_source(filter):nullptr;
     QCoreApplication *app=QCoreApplication::instance();
     if(!app){if(weak)obs_weak_source_release(weak);return;}
     const uint64_t generation=overlayGeneration.load();
     const bool ok=QMetaObject::invokeMethod(app,[weak,generation]{
         obs_source_t *source=weak?obs_weak_source_get_source(weak):nullptr;
+        obs_source_t *parent=source?obs_filter_get_parent(source):nullptr;
+        blog(LOG_INFO,"[Curved FX] queued filter callback filter=%s parent=%s overlay=%d generationValid=%d",
+             source?obs_source_get_name(source):"<null>",parent?obs_source_get_name(parent):"<null>",
+             previewOverlay?1:0,generation==overlayGeneration.load()?1:0);
         if(previewOverlay&&source&&generation==overlayGeneration.load()){
-            obs_source_t *parent=obs_filter_get_parent(source);
             if(parent)previewOverlay->setEditTarget(parent,true);
         }
         if(source)obs_source_release(source);
@@ -220,6 +233,14 @@ void pinfx_filter_defaults(obs_data_t*s){
 }
 void pinfx_filter_update(void*data,obs_data_t*s){
     auto*c=static_cast<PinFXFilter*>(data);
+    const double previousDistortion=c->horizontalDistortion;
+    const double nextDistortion=obs_data_get_double(s,"horizontal_distortion");
+    const bool distortionChanged=std::abs(previousDistortion-nextDistortion)>1.0e-9;
+    obs_source_t *parent=obs_filter_get_parent(c->filterSource);
+    blog(LOG_INFO,"[Curved FX] filter update filter=%s parent=%s editModeBefore=%d horizontalDistortion=%.4f->%.4f changed=%d",
+         c->filterSource?obs_source_get_name(c->filterSource):"<null>",
+         parent?obs_source_get_name(parent):"<null>",c->editMode.load()?1:0,
+         previousDistortion,nextDistortion,distortionChanged?1:0);
     c->editMode=true;
     load_transform(c,s);
     // Handles are always enabled; refresh the target whenever OBS updates the filter.

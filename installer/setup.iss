@@ -1,5 +1,5 @@
 #ifndef PluginVersion
-  #define PluginVersion "0.3.9"
+  #define PluginVersion "0.3.10"
 #endif
 
 [Setup]
