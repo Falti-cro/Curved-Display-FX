@@ -45,7 +45,7 @@ Q_DECLARE_METATYPE(OBSSource)
 namespace {
 constexpr int kPollIntervalMs = 150;
 constexpr const char *kFilterId = "curved_fx_filter";
-constexpr const char *kFilterName = "Curved FX";
+constexpr const char *kFilterName = "3D Perspective FX";
 constexpr double kPreviewFrameThickness = 2.0;
 
 struct Corner { double x, y; };
