@@ -1,6 +1,6 @@
-# Curved FX
+# 3D Perspective FX
 
-An OBS Studio filter for perspective-transforming a source by moving its four corners.
+An OBS Studio filter for transforming a source with independent four-corner perspective pinning and optional Bezier edge curvature.
 
 ## Editing
 
@@ -28,12 +28,12 @@ The filter keeps the quad valid while it is being edited; corners cannot be drag
 
 ## Installation
 
-Download either package from [GitHub Releases](https://github.com/Falti-cro/obs-curved-fx/releases):
+Download either package from [GitHub Releases](https://github.com/Falti-cro/3D-Perspective-FX/releases):
 
-- **OBS-Curved-FX-vX.Y.Z.zip** — manual installation.
-- **Curved-FX-Setup-vX.Y.Z.exe** — Windows installer.
+- **OBS-3D-Perspective-FX-vX.Y.Z.zip** — manual installation.
+- **3D-Perspective-FX-vX.Y.Z.exe** — Windows installer.
 
-Close OBS Studio before installing, then restart OBS.
+Close OBS Studio before installing, then restart OBS. The Windows installer removes the previous `obs-curved-fx.dll` automatically. For manual installation, delete `obs-curved-fx.dll` from OBS Studio's `obs-plugins/64bit` folder before copying in the new package. Existing scene collections keep their filter settings.
 
 ## Build
 
