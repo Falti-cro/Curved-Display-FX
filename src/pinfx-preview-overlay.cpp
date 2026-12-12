@@ -939,13 +939,22 @@ void PinFXPreviewOverlay::tick()
         return;
     }
 
-    const QListWidgetItem *activeItem =
-        activeFilterList ? activeFilterList->currentItem() : nullptr;
-    OBSSource selectedFilter;
-    if (activeItem)
-        selectedFilter = activeItem->data(Qt::UserRole).value<OBSSource>();
-
-    const bool selected = selectedFilter && selectedFilter == foundFilter;
+    // OBS keeps video/effect filters and audio/async filters in separate
+    // lists. Do not infer the active list from keyboard focus: when a
+    // Filters window opens, the already-selected row may never emit a
+    // focus/currentRowChanged event. Inspect both current selections.
+    const auto listSelectsFilter = [foundFilter](QListWidget *list) {
+        if (!list)
+            return false;
+        const QListWidgetItem *item = list->currentItem();
+        if (!item)
+            return false;
+        const OBSSource selected = item->data(Qt::UserRole).value<OBSSource>();
+        return selected && selected == foundFilter;
+    };
+    const bool selected =
+        listSelectsFilter(effectFilterList) ||
+        listSelectsFilter(asyncFilterList);
     bool selectionChanged = false;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
