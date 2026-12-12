@@ -24,7 +24,7 @@ CloseApplications=yes
 RestartApplications=no
 
 [InstallDelete]
-Type: files; Name: "{app}\\obs-plugins\\64bit\\obs-curved-fx.dll"
+Type: files; Name: "{app}\obs-plugins\64bit\obs-curved-fx.dll"
 
 [Files]
 Source: "..\stage\obs-plugins\64bit\obs-3D-perspective-fx.dll"; DestDir: "{app}\obs-plugins\64bit"; Flags: ignoreversion
