@@ -1,18 +1,18 @@
 #ifndef PluginVersion
-  #define PluginVersion "0.3.14"
+  #define PluginVersion "0.3.15"
 #endif
 
 [Setup]
 AppId={{A71C6D13-8B27-4F42-9C3A-7D8B61E4A205}
-AppName=Curved FX
+AppName=3D Perspective FX
 AppVersion={#PluginVersion}
 AppPublisher=Falti-cro
 DefaultDirName={autopf}\obs-studio
 DisableDirPage=no
-DefaultGroupName=Curved FX
-UninstallDisplayIcon={app}\obs-plugins\64bit\obs-curved-fx.dll
+DefaultGroupName=3D Perspective FX
+UninstallDisplayIcon={app}\obs-plugins\64bit\obs-3D-perspective-fx.dll
 OutputDir=..\installer-output
-OutputBaseFilename=Curved-FX-Setup-v{#PluginVersion}
+OutputBaseFilename=3D-Perspective-FX-v{#PluginVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -23,8 +23,11 @@ DisableProgramGroupPage=yes
 CloseApplications=yes
 RestartApplications=no
 
+[InstallDelete]
+Type: files; Name: "{app}\\obs-plugins\\64bit\\obs-curved-fx.dll"
+
 [Files]
-Source: "..\stage\obs-plugins\64bit\obs-curved-fx.dll"; DestDir: "{app}\obs-plugins\64bit"; Flags: ignoreversion
+Source: "..\stage\obs-plugins\64bit\obs-3D-perspective-fx.dll"; DestDir: "{app}\obs-plugins\64bit"; Flags: ignoreversion
 
 [Messages]
-WelcomeLabel2=This will install Curved FX for OBS Studio.\n\nPlease close OBS Studio before continuing.
+WelcomeLabel2=This will install 3D Perspective FX for OBS Studio.\n\nPlease close OBS Studio before continuing.
