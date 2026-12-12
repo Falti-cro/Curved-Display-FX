@@ -905,8 +905,7 @@ void PinFXPreviewOverlay::tick()
         if (targetSource)
             target = obs_weak_source_get_source(targetSource);
     }
-    if (selectedParent)
-        obs_source_release(selectedParent);
+    // obs_filter_get_parent() returns a borrowed pointer; do not release it.
 
     if (!enabled || !target) {
         const QString diagnostic = QString("tick gate editMode=%1 target=%2")
