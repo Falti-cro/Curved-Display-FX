@@ -846,52 +846,6 @@ bool PinFXPreviewOverlay::applyFilterWindowLayout(QWidget *window)
 
 void PinFXPreviewOverlay::tick()
 {
-    // Resolve ownership from the filter row OBS actually has selected.
-    // Filter create/update callbacks are not selection events and must not
-    // decide which of several source previews receives the handles.
-    obs_source_t *selectedParent = nullptr;
-    bool selectedCurvedFilter = false;
-    for (QWidget *candidateWindow : QApplication::topLevelWidgets()) {
-        if (!candidateWindow->isVisible() ||
-            QString::fromLatin1(candidateWindow->metaObject()->className()) != "OBSBasicFilters")
-            continue;
-        for (const QString &listName : {QStringLiteral("effectFilters"),
-                                        QStringLiteral("asyncFilters")}) {
-            auto *list = candidateWindow->findChild<QListWidget *>(listName);
-            const QListWidgetItem *item = list ? list->currentItem() : nullptr;
-            if (!item)
-                continue;
-            const OBSSource selected = item->data(Qt::UserRole).value<OBSSource>();
-            if (!selected || std::strcmp(obs_source_get_id(selected), kFilterId) != 0)
-                continue;
-            obs_source_t *parent = obs_filter_get_parent(selected);
-            if (parent) {
-                selectedParent = parent;
-                selectedCurvedFilter = true;
-                break;
-            }
-        }
-        if (selectedCurvedFilter)
-            break;
-    }
-
-    if (selectedCurvedFilter && selectedParent) {
-        std::lock_guard<std::mutex> lock(stateMutex);
-        if (!targetSource ||
-            !obs_weak_source_references_source(targetSource, selectedParent)) {
-            if (targetSource)
-                obs_weak_source_release(targetSource);
-            targetSource = obs_source_get_weak_source(selectedParent);
-            if (filterSource) {
-                obs_weak_source_release(filterSource);
-                filterSource = nullptr;
-            }
-            blog(LOG_INFO, "[Curved FX] selected filter owns overlay: parent=%s",
-                 obs_source_get_name(selectedParent));
-        }
-        editMode = true;
-    }
-
     obs_source_t *target = nullptr;
     bool enabled = false;
     {
@@ -900,8 +854,6 @@ void PinFXPreviewOverlay::tick()
         if (targetSource)
             target = obs_weak_source_get_source(targetSource);
     }
-    if (selectedParent)
-        obs_source_release(selectedParent);
 
     if (!enabled || !target) {
         const QString diagnostic = QString("tick gate editMode=%1 target=%2")
